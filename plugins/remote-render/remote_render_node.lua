@@ -36,12 +36,18 @@ function M.run()
     end)
   end
 
-  local function reportVoices(done)
+  -- The host loads its voicebank catalog after startup, so an empty or failed read is retried.
+  local function reportVoices(done, attempt)
+    attempt = attempt or 1
     Extend.voicebanks.list(function(list, e)
-      if not list then log('voicebank list failed', e and e.code); done(); return end
       local voices = {}
-      for _, v in ipairs(list.voicebanks or list) do
+      for _, v in ipairs(list and list.voicebanks or {}) do
         if type(v) == 'table' and v.voicebankId then voices[#voices + 1] = {id = v.voicebankId, name = v.name or v.voicebankId, language = v.language or 'any'} end
+      end
+      if #voices == 0 and attempt < 60 then
+        if attempt == 1 then log('voicebank catalog not ready', e and e.code or 'empty') end
+        SV:setTimeout(2000, function() reportVoices(done, attempt + 1) end)
+        return
       end
       request('PUT', '/node/voices', json.encode({voices = voices}), function(_, pe)
         if pe then log('voice report failed', pe.code) else log('reported voices', #voices) end
