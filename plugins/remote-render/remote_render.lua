@@ -1,6 +1,6 @@
 local M = {}
 
-local SCAN_MS, EVENT_WAIT, BATCH_BYTES, MAX_BACKOFF_MS = 1500, 5, 60 * 1024, 30000
+local SCAN_MS, EVENT_WAIT, BATCH_BYTES, MAX_BACKOFF_MS, WAIT_LIMIT_S = 1500, 5, 60 * 1024, 30000, 15
 
 local function log(...)
   local args = table.pack(...)
@@ -10,22 +10,29 @@ end
 -- Entry scripts set package.path to the Lua Extend module directory before calling run().
 function M.run()
   local Extend, json, core = require('sv2_extend'), require('sv2_extend_json'), require('remote_render_core')
-  local base = SV:showInputBox('Remote Render', 'Server URL', 'http://127.0.0.1:8790'):gsub('^%s+', ''):gsub('%s+$', ''):gsub('/+$', '')
-  if base == '' then SV:finish(); return end
-  local token = SV:showInputBox('Remote Render', 'Access token (optional)', ''):gsub('%s+', '')
-
+  local config = Extend.request('remote.config', {})
+  if not config then
+    SV:showMessageBox('Remote Render', 'This Loader does not provide the Remote Render panel.')
+    SV:finish(); return
+  end
+  if not config.voice then
+    SV:showMessageBox('Remote Render', 'Connect to a server and choose a voice in the Remote Render panel first.')
+    SV:finish(); return
+  end
+  local base, token = config.server, config.token
   local info, voice, sessionId
   local lastSeq = 0
   local declared = {}     -- trackId -> signature of the last accepted declaration
   local tracks = {}       -- trackId -> {index, segments, byKey}
-  local mixes = {}        -- trackId -> {managedName, clips = {key -> {path, at}}, dirty, busy, file, previous}
+  local mixes = {}        -- trackId -> {managedName, clips = {key -> {path, at}}, dirty, busy, file, waitingSince}
   local inflight = {}
+  local failed = {}       -- trackId .. key -> true for phrases the server could not render
   local forceFull = false
 
   local function authHeaders(extra)
     local h = extra or {}
     if token ~= '' then h.Authorization = 'Bearer ' .. token end
-    return h
+    return next(h) and h or nil
   end
 
   local function request(method, path, body, callback)
@@ -67,11 +74,12 @@ function M.run()
     return nil
   end
 
+  -- Stale clips stay in the mix until every current phrase has audio, so a re-render does not leave a gap.
   local function keepClips(trackId, byKey)
     local mix = mixes[trackId]
     if not mix then return end
     for key in pairs(mix.clips) do
-      if not (byKey and byKey[key]) then mix.clips[key] = nil; mix.dirty = true end
+      if not (byKey and byKey[key]) then mix.dirty = true end
     end
   end
 
@@ -100,30 +108,39 @@ function M.run()
 
   local function publishMix(trackId, mix)
     local index = managedIndex(mix)
+    local current = tracks[trackId] and tracks[trackId].byKey or {}
     local clips = {}
-    for _, clip in pairs(mix.clips) do clips[#clips + 1] = clip end
+    for key in pairs(mix.clips) do
+      if current[key] then clips[#clips + 1] = mix.clips[key] else mix.clips[key] = nil end
+    end
     if #clips == 0 then
       if index then SV:getProject():removeTrack(index) end
-      mix.file, mix.previous = nil, nil
+      mix.file = nil
       return
     end
     mix.busy = true
     sequence = sequence + 1
     local output = cacheDirectory() .. '/' .. trackId .. '-' .. os.time() .. '-' .. sequence .. '.wav'
-    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, remove = mix.previous and {mix.previous} or nil}, function(composed, e)
+    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = trackId, keep = mix.file}, function(composed, e)
       mix.busy = false
       if not composed then log('compose failed', trackId, e and e.code); mix.dirty = true; return end
       index = managedIndex(mix)
       local attached, ae = Extend.audio.attach({path = output, trackIndex = index or 0})
       if not attached then log('attach failed', trackId, ae and ae.code); mix.dirty = true; return end
       if attached.created then SV:getProject():getTrack(attached.trackIndex):setName(mix.managedName) end
-      mix.previous, mix.file = mix.file, output
+      mix.file = output
     end)
   end
 
   local function mixLoop()
     for trackId, mix in pairs(mixes) do
-      if mix.dirty and not mix.busy then
+      local waiting = false
+      local current = tracks[trackId]
+      for key in pairs(current and current.byKey or {}) do
+        if not mix.clips[key] and not failed[trackId .. key] then waiting = true; break end
+      end
+      if waiting then mix.waitingSince = mix.waitingSince or os.time() else mix.waitingSince = nil end
+      if mix.dirty and not mix.busy and (not waiting or os.time() - mix.waitingSince >= WAIT_LIMIT_S) then
         mix.dirty = false
         local ok, why = pcall(publishMix, trackId, mix)
         if not ok then log('publish failed', trackId, tostring(why)); mix.busy = false end
@@ -261,6 +278,13 @@ function M.run()
       scanFailures = failed and scanFailures + 1 or 0
       SV:setTimeout(failed and retryDelay(scanFailures) or SCAN_MS, tick)
     end
+    local latest = Extend.request('remote.config', {})
+    if latest and latest.voice then
+      if latest.server ~= base or latest.token ~= token then
+        base, token, sessionId, forceFull = latest.server, latest.token, nil, true
+      end
+      voice = {id = latest.voice.id, language = latest.voice.language}
+    end
     if not sessionId then
       createSession(function(e) if e then log('session failed', e.code); schedule(true) else tick() end end)
       return
@@ -270,6 +294,10 @@ function M.run()
     tracks = current
     local segmentsById = {}
     for id, t in pairs(current) do segmentsById[id] = t.segments end
+    local trackCount, segmentCount, placedCount = 0, 0, 0
+    for _, t in pairs(current) do trackCount = trackCount + 1; segmentCount = segmentCount + #t.segments end
+    for _, m in pairs(mixes) do for _ in pairs(m.clips) do placedCount = placedCount + 1 end end
+    Extend.request('remote.status', {text = string.format('%s，%d 条轨，%d/%d 个乐句已放置', voice.id, trackCount, placedCount, segmentCount)})
     local changed = core.changedTracks(forceFull and {} or declared, segmentsById)
     local function step(i)
       if i > #changed then schedule(false); return end
@@ -300,7 +328,10 @@ function M.run()
       if id == sessionId then
         for _, ev in ipairs(r.events or {}) do
           if ev.type == 'ready' then onReady(ev.trackId, ev)
-          elseif ev.type == 'failed' then log('render failed', ev.key, ev.error and ev.error.code) end
+          elseif ev.type == 'failed' then
+            log('render failed', ev.key, ev.error and ev.error.code)
+            if ev.trackId and ev.key then failed[ev.trackId .. ev.key] = true; if mixes[ev.trackId] then mixes[ev.trackId].dirty = true end end
+          end
           if ev.seq and ev.seq > lastSeq then lastSeq = ev.seq end
         end
         if r.seq and r.seq > lastSeq then lastSeq = r.seq end
@@ -320,8 +351,7 @@ function M.run()
       return
     end
     info = r
-    local v = r.voices and r.voices[1]
-    voice = {id = v and v.id or '', language = v and v.language or 'any'}
+    voice = {id = config.voice.id, language = config.voice.language}
     tick()
     poll()
     mixLoop()

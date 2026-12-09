@@ -61,10 +61,11 @@ BOOL publish(NSData *data,NSString *path,BOOL replace){
 }
 
 NSDictionary *compose(NSDictionary *args){
- NSString *output=args[@"output"];NSArray *clips=args[@"clips"];NSNumber *rate=args[@"sampleRate"];NSArray *remove=args[@"remove"]?:@[];
- if(!validWavPath(output) || ![clips isKindOfClass:NSArray.class] || clips.count>4096 || ![rate isKindOfClass:NSNumber.class] || rate.intValue<8000 || rate.intValue>192000 || ![remove isKindOfClass:NSArray.class] || remove.count>64)return failure(@"INVALID_ARGUMENT");
+ NSString *output=args[@"output"],*prune=args[@"prune"],*keep=args[@"keep"];NSArray *clips=args[@"clips"];NSNumber *rate=args[@"sampleRate"];
+ if(!validWavPath(output) || ![clips isKindOfClass:NSArray.class] || clips.count>4096 || ![rate isKindOfClass:NSNumber.class] || rate.intValue<8000 || rate.intValue>192000)return failure(@"INVALID_ARGUMENT");
+ if(prune && (![prune isKindOfClass:NSString.class] || [prune rangeOfString:@"^[A-Za-z0-9_]{1,64}$" options:NSRegularExpressionSearch].location==NSNotFound || ![output.lastPathComponent hasPrefix:[prune stringByAppendingString:@"-"]]))return failure(@"INVALID_ARGUMENT");
+ if(keep && !validWavPath(keep))return failure(@"INVALID_ARGUMENT");
  NSString *directory=output.stringByDeletingLastPathComponent;
- for(id path in remove)if(!validWavPath(path) || ![[path stringByDeletingLastPathComponent] isEqual:directory] || [path isEqual:output])return failure(@"INVALID_ARGUMENT");
  if([NSFileManager.defaultManager fileExistsAtPath:output])return failure(@"OUTPUT_EXISTS");
  std::vector<Wave> waves;std::vector<double> starts;unsigned channels=1;double end=0;
  for(id clip in clips){
@@ -88,7 +89,11 @@ NSDictionary *compose(NSDictionary *args){
    for(unsigned c=0;c<channels;c++)mix[target*channels+c]+=sampleAt(wave,f,wave.channels==1?0:c);}
  }
  if(!publish(file,output,NO))return failure(@"OUTPUT_PUBLISH_FAILED");
- for(NSString *path in remove)[NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+ // Earlier mixes of the same track, except the one still attached until the caller swaps it.
+ if(prune)for(NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:NULL]){
+  NSString *path=[directory stringByAppendingPathComponent:name];
+  if([name hasPrefix:[prune stringByAppendingString:@"-"]] && [name.pathExtension.lowercaseString isEqual:@"wav"] && ![path isEqual:output] && ![path isEqual:keep])[NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+ }
  return success(@{@"path":output,@"frames":@(frames),@"channels":@(channels),@"sampleRate":rate,@"duration":@((double)frames/rate.intValue)});
 }
 

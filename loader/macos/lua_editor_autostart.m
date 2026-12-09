@@ -77,6 +77,11 @@ static void supervise(unsigned attempt,unsigned ticket) {
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250000000),dispatch_get_main_queue(),^{supervise(attempt<600?attempt+1:600,ticket);});
 }
+int loader_script_menu_invoke(NSString *title) {
+    NSMenuItem *item=findItem(NSApp.mainMenu,title);
+    if(!item || !item.enabled || !item.action)return -1;
+    return [NSApp sendAction:item.action to:item.target from:item]?0:-1;
+}
 void loader_lua_editor_autostart(void) {
     const char *flag=getenv("OPEN_SV2_AUTO_EDITOR_PROVIDER");
     if(flag && !strcmp(flag,"1") && getenv("OPEN_SV2_LOADER_DATA_DIR")){

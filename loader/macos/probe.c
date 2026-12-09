@@ -31,6 +31,7 @@ extern int loader_http_capability_install(void);
 extern int loader_export_host_install(void);
 extern int loader_audio_host_install(void);
 extern int loader_audio_capability_install(void);
+extern int loader_remote_render_panel_install(void);
 extern void loader_lua_editor_autostart(void);
 extern int network_gate_set(int blocked);
 extern int network_gate_get(void);
@@ -85,6 +86,7 @@ static void initialize(void *context) {
     log_message(loader_export_host_install()==0?"export-native-ready":"export-native-unavailable");
     log_message(loader_audio_capability_install()==0?"audio-capability-ready":"audio-capability-failed");
     log_message(loader_audio_host_install()==0?"audio-native-ready":"audio-native-unavailable");
+    log_message(loader_remote_render_panel_install()==0?"remote-render-panel-ready":"remote-render-panel-failed");
     const char *mcpPath=getenv("OPEN_SV2_MCP_PLUGIN");
     if(mcpPath) {
         void *module=dlopen(mcpPath,RTLD_NOW|RTLD_LOCAL);
