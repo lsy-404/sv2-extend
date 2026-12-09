@@ -1,9 +1,9 @@
--- Render node: takes phrases from a Remote Render hub, sings them with this
+-- VoiceRender: takes phrases from a Remote Render hub, sings them with this
 -- host's voicebanks through WAV export, and uploads the audio.
 local M = {}
 
 local LEAD = 0.5         -- seconds of the project before the phrase, for consonants sung ahead of the beat
-local NAME = 'Remote Render Node'
+local NAME = 'VoiceRender'
 local POLL_WAIT, MAX_BACKOFF_MS = 5, 30000
 local CURVES = {'pitchDelta', 'vibratoEnv', 'loudness', 'tension', 'breathiness', 'voicing', 'gender', 'toneShift'}
 
@@ -14,10 +14,10 @@ end
 
 function M.run()
   local Extend, json = require('sv2_extend'), require('sv2_extend_json')
-  local hub, token = os.getenv('OPEN_SV2_REMOTE_RENDER_HUB'), os.getenv('OPEN_SV2_REMOTE_RENDER_NODE_TOKEN')
+  local hub, token = os.getenv('OPEN_SV2_VOICERENDER_HUB'), os.getenv('OPEN_SV2_VOICERENDER_TOKEN')
   local workDir = (os.getenv('TMPDIR') or '/tmp'):gsub('/+$', '')
   if not (hub and token) then
-    SV:showMessageBox(NAME, 'The render node is started by the Remote Render wake agent.')
+    SV:showMessageBox(NAME, 'VoiceRender is started by the Remote Render wake agent.')
     SV:finish(); return
   end
   hub = hub:gsub('/+$', '')
@@ -49,14 +49,14 @@ function M.run()
         SV:setTimeout(2000, function() reportVoices(done, attempt + 1) end)
         return
       end
-      request('PUT', '/node/voices', json.encode({voices = voices}), function(_, pe)
+      request('PUT', '/voicerender/voices', json.encode({voices = voices}), function(_, pe)
         if pe then log('voice report failed', pe.code) else log('reported voices', #voices) end
         done()
       end)
     end)
   end
 
-  -- Removes this node's previous phrase so each export holds exactly one.
+  -- Removes the previous phrase so each export holds exactly one.
   local function clearProject()
     local project = SV:getProject()
     local track = project:getTrack(1)
@@ -130,7 +130,7 @@ function M.run()
   local function render(job, done)
     local function fail(e)
       log('job failed', job.id, e and e.code)
-      request('POST', '/node/jobs/' .. job.id .. '/failed', json.encode({code = e and e.code or 'RENDER_FAILED', message = e and e.message or ''}), function() done() end)
+      request('POST', '/voicerender/jobs/' .. job.id .. '/failed', json.encode({code = e and e.code or 'RENDER_FAILED', message = e and e.message or ''}), function() done() end)
     end
     local ok, groupUUID = pcall(buildPhrase, job.segment)
     if not ok then fail({code = 'PHRASE_BUILD_FAILED', message = tostring(groupUUID)}); return end
@@ -140,7 +140,7 @@ function M.run()
       export(path, function(ee)
         if ee then fail(ee); return end
         local headers = {Authorization = auth.Authorization, ['X-Audio-Offset'] = tostring(-LEAD)}
-        Extend.audio.upload({url = hub .. '/node/jobs/' .. job.id .. '/audio', path = path, method = 'PUT', headers = headers, deleteAfter = true}, function(sent, ue)
+        Extend.audio.upload({url = hub .. '/voicerender/jobs/' .. job.id .. '/audio', path = path, method = 'PUT', headers = headers, deleteAfter = true}, function(sent, ue)
           if not sent or sent.status >= 300 then fail(ue or {code = 'UPLOAD_HTTP_' .. tostring(sent and sent.status)}); return end
           log('rendered', job.segment.key)
           done()
@@ -151,7 +151,7 @@ function M.run()
 
   local failures = 0
   local function loop()
-    request('GET', '/node/jobs?wait=' .. POLL_WAIT, nil, function(r, e)
+    request('GET', '/voicerender/jobs?wait=' .. POLL_WAIT, nil, function(r, e)
       if e then
         failures = failures + 1
         log('job poll failed', e.code)
