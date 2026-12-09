@@ -125,10 +125,29 @@ void fetch(NSDictionary *args,loader_json_completion complete,void *context){
  if(started!=LOADER_OK){CFBridgingRelease(opaque);delete pending;reply(failure(@"HTTP_BROKER_UNAVAILABLE"),complete,context);}
 }
 
+void upload(NSDictionary *args,loader_json_completion complete,void *context){
+ NSString *url=args[@"url"],*path=args[@"path"],*method=args[@"method"]?:@"PUT";NSDictionary *headers=args[@"headers"];BOOL discard=[args[@"deleteAfter"] isEqual:@YES];
+ NSURLComponents *parts=[url isKindOfClass:NSString.class]?[NSURLComponents componentsWithString:url]:nil;
+ if(!parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user || parts.password || url.length>8192 || !validWavPath(path) || ![@[@"PUT",@"POST"] containsObject:method] || (headers && (![headers isKindOfClass:NSDictionary.class] || headers.count>16))){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
+ for(id key in headers)if(![key isKindOfClass:NSString.class] || ![headers[key] isKindOfClass:NSString.class] || [headers[key] rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
+ NSData *data=[NSData dataWithContentsOfFile:path];Wave wave;
+ if(!data || data.length>16*1024*1024 || !parseWave(data,wave)){reply(failure(@"INVALID_AUDIO"),complete,context);return;}
+ NSMutableDictionary *fields=[headers?:@{} mutableCopy];fields[@"Content-Type"]=@"audio/wav";
+ struct Pending {loader_json_completion complete;void *context;char *path;};auto *pending=new Pending{complete,context,discard?strdup(path.fileSystemRepresentation):nullptr};
+ int started=resident_http_request(url.UTF8String,method.UTF8String,fields,data,nil,[](int32_t status,int32_t error,const uint8_t *body,size_t length,void *raw){
+  auto *state=(Pending*)raw;NSString *text=[[NSString alloc] initWithBytes:body length:MIN(length,(size_t)65536) encoding:NSUTF8StringEncoding];
+  NSDictionary *value=error?@{@"ok":@NO,@"error":@{@"code":@"HTTP_TRANSPORT_ERROR",@"transportCode":@(error)}}:success(@{@"status":@(status),@"body":text?:@""});
+  if(state->path && !error && status>=200 && status<300)unlink(state->path);
+  free(state->path);reply(value,state->complete,state->context);delete state;
+ },pending);
+ if(started!=LOADER_OK){free(pending->path);delete pending;reply(failure(@"HTTP_BROKER_UNAVAILABLE"),complete,context);}
+}
+
 void invoke(const char *method,const char *arguments,loader_json_completion complete,void *context,void *owner){
  (void)owner;id args=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:arguments length:strlen(arguments)] options:0 error:NULL];
  if(![args isKindOfClass:NSDictionary.class]){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
  if(!strcmp(method,"audio.fetch")){fetch(args,complete,context);return;}
+ if(!strcmp(method,"audio.upload")){upload(args,complete,context);return;}
  if(!strcmp(method,"audio.compose")){
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{NSDictionary *value;@try{value=compose(args);}@catch(NSException *e){(void)e;value=failure(@"COMPOSE_FAILED");}reply(value,complete,context);}});
   return;
@@ -194,7 +213,7 @@ BOOL install(){
 
 extern "C" int loader_export_hook_ready(void);
 extern "C" int loader_audio_capability_install(void){
- return loader_register_capability_provider("loader.audio",invoke,NULL,"{\"methods\":[\"audio.fetch\",\"audio.compose\"],\"formats\":[\"wav\"],\"limits\":{\"downloadBytes\":8388608,\"requestTimeoutSeconds\":8}}");
+ return loader_register_capability_provider("loader.audio",invoke,NULL,"{\"methods\":[\"audio.fetch\",\"audio.compose\",\"audio.upload\"],\"formats\":[\"wav\"],\"limits\":{\"downloadBytes\":8388608,\"requestTimeoutSeconds\":8}}");
 }
 #if defined(__arm64__)
 extern "C" int loader_audio_host_install(void){if(!NSThread.isMainThread)return -1;if(!ready)ready=loader_export_hook_ready() && install();return ready?0:-1;}

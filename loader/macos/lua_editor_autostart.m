@@ -82,6 +82,21 @@ int loader_script_menu_invoke(NSString *title) {
     if(!item || !item.enabled || !item.action)return -1;
     return [NSApp sendAction:item.action to:item.target from:item]?0:-1;
 }
+static void runAutoScript(NSString *title,unsigned attempt) {
+    if(!loader_lua_editor_online() || loader_script_menu_invoke(title)!=0){
+        if(attempt<240)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500000000),dispatch_get_main_queue(),^{runAutoScript(title,attempt+1);});
+        else fprintf(stderr,"AUTO_SCRIPT unavailable=1\n");
+        return;
+    }
+    fprintf(stderr,"AUTO_SCRIPT started=1\n");
+}
+// Starts one named script once the editor provider is online, for hosts launched unattended.
+void loader_auto_script_start(void) {
+    const char *title=getenv("OPEN_SV2_AUTO_SCRIPT");
+    if(!title || !*title || strlen(title)>128)return;
+    NSString *name=[NSString stringWithUTF8String:title];if(!name)return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1000000000),dispatch_get_main_queue(),^{runAutoScript(name,0);});
+}
 void loader_lua_editor_autostart(void) {
     const char *flag=getenv("OPEN_SV2_AUTO_EDITOR_PROVIDER");
     if(flag && !strcmp(flag,"1") && getenv("OPEN_SV2_LOADER_DATA_DIR")){

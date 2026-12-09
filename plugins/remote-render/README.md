@@ -8,6 +8,7 @@ Remote Render 把 SV2 人声轨交给远程声库渲染，结果以音频轨放�
 - `remote_render.lua`、`remote_render_core.lua`：官方 Lua 脚本端。Extend Loader 安装后出现在“脚本 → SV2 Extend → Remote Render”。
 - Loader 内的 Remote Render 面板（`loader/macos/remote_render_panel.m`）：服务端设置、可用声库与同步状态。
 - `server/reference_server.py`：只依赖 Python 标准库的参考服务端，内置 `ref.sine` 正弦声音，用于联调。
+- `remote_render_node.lua`：渲染节点脚本。装有 SV2 和声库的机器由唤醒代理按需启动 SV2，脚本向服务端上报本机声库，逐个领取乐句，用 SV2 渲染并导出 WAV 后上传。脚本菜单中名为 Remote Render Node，只在唤醒代理设置的环境中运行。
 
 ## 使用
 
@@ -30,9 +31,22 @@ python3 plugins/remote-render/server/reference_server.py --port 8790
 | `Extend.audio.fetch({url, headers, directory, name}, cb)` | 下载 WAV 到 `directory/name.wav`，已存在时直接返回；8 MiB、8 秒上限。 |
 | `Extend.audio.compose({output, sampleRate, clips, prune, keep}, cb)` | 把 `clips`（`{path, at}`，`at` 为秒）混成一个 32 位浮点 WAV；所有片段采样率须与 `sampleRate` 一致。给出 `prune` 时，输出文件名须以 `<prune>-` 开头，完成后删除同目录其他 `<prune>-*.wav`，`keep` 指定的文件除外。 |
 | `Extend.audio.attach({path, trackIndex})` | 同步调用。`trackIndex` 为 0 时用宿主自己的导入流程新建音频轨（一条撤销记录）；否则替换该音频轨的文件（不写撤销记录）。返回 `{trackIndex, created, duration}`。 |
+| `Extend.audio.upload({url, path, method, headers, deleteAfter}, cb)` | 以 `PUT`（默认）或 `POST` 上传一个 WAV（16 MiB 以内）；`deleteAfter` 为 true 时上传成功后删除本地文件。返回 `{status, body}`。 |
 | `Extend.audio.attachable()` | 当前宿主是否支持 `attach`。 |
 
 三个方法各有独立的功能开关（Lua Extend 设置中的“音频轨”）。脚本通过 `Extend.request('remote.config')` 读取面板设置和所选声库，通过 `remote.status` 上报同步状态。
+
+## 渲染节点
+
+托管服务端在 Cloudflare 上接收客户端请求，把乐句排队交给渲染节点。节点机器上的唤醒代理与服务端保持一条 WebSocket；有乐句排队而节点未在领取时，服务端发出唤醒，代理以 `LOADER_PROBE_BLOCK_HOST_AT_START=1`（SV2 自身断网，插件请求不受影响）和下列环境启动 Extend Loader：
+
+| 变量 | 含义 |
+| --- | --- |
+| `OPEN_SV2_AUTO_SCRIPT` | Loader 在编辑器接口就绪后自动运行的脚本名，这里为 `Remote Render Node`。 |
+| `OPEN_SV2_REMOTE_RENDER_HUB` | 服务端的节点地址前缀。 |
+| `OPEN_SV2_REMOTE_RENDER_NODE_TOKEN` | 节点令牌。 |
+
+节点把每个乐句放在空工程第 1 轨的独立音符组中（乐句开头前留 0.5 秒），按请求的声库切换该组声库，以 48 kHz 单声道 16 位导出混音并上传。队列空闲 5 分钟后服务端发出休眠，代理结束 SV2。
 
 ## 平台状态
 

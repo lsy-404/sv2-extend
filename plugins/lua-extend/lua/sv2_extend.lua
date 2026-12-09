@@ -95,6 +95,7 @@ function M.exports.cancel(jobId, callback) return M.call('exports.cancel', {jobI
 M.audio = {}
 function M.audio.fetch(options, callback) return M.call('audio.fetch', options, callback) end
 function M.audio.compose(options, callback) return M.call('audio.compose', options, callback) end
+function M.audio.upload(options, callback) return M.call('audio.upload', options, callback) end
 function M.audio.attachable()
   local status = M.request('audio.native_status', {})
   return status ~= nil and status.attachable == true

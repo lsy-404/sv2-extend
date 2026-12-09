@@ -107,7 +107,7 @@ func assetDirectory() throws -> URL {
     guard let resource = Bundle.main.resourceURL else { throw LoaderError(message: "Launcher resources are missing.") }
     return resource.appendingPathComponent("Native")
 }
-let luaResourceNames = ["sv2_extend.lua", "sv2_extend_json.lua", "editor_provider.lua", "remote_render.lua", "remote_render_core.lua"]
+let luaResourceNames = ["sv2_extend.lua", "sv2_extend_json.lua", "editor_provider.lua", "remote_render.lua", "remote_render_core.lua", "remote_render_node.lua"]
 func installLuaResources(_ root: URL, assets: URL, hostData: URL? = nil) throws {
     let directory = root.appendingPathComponent("plugins/lua-extend/lua")
     guard child(canonical(directory.path), of: root) else { throw LoaderError(message: "Lua extension directory resolves outside the Loader data folder.") }
@@ -158,6 +158,20 @@ func installLuaResources(_ root: URL, assets: URL, hostData: URL? = nil) throws 
     """ + "\n"
     let previousRemote = (try? String(contentsOf: remoteTarget, encoding: .utf8))
     try install(Data(remoteStub.utf8), to: remoteTarget, owned: previousRemote == nil || previousRemote!.hasPrefix(remoteMarker))
+    let nodeTarget = scripts.appendingPathComponent("OpenSV2RemoteRenderNode.lua")
+    let nodeMarker = "-- Open SV2 Loader managed Remote Render Node entry."
+    let nodeStub = """
+    -- Open SV2 Loader managed Remote Render Node entry.
+    function getClientInfo() return {name='Remote Render Node',author='SV2 Extend',category='SV2 Extend',versionNumber=1,minEditorVersion=131840} end
+    function main()
+      local root=os.getenv('OPEN_SV2_LOADER_DATA_DIR')
+      if not root then SV:showMessageBox('Remote Render Node','Start the editor through Extend Loader.');SV:finish();return end
+      package.path=root..'/plugins/lua-extend/lua/?.lua;'..package.path
+      require('remote_render_node').run()
+    end
+    """ + "\n"
+    let previousNode = (try? String(contentsOf: nodeTarget, encoding: .utf8))
+    try install(Data(nodeStub.utf8), to: nodeTarget, owned: previousNode == nil || previousNode!.hasPrefix(nodeMarker))
     let controlTarget = scripts.appendingPathComponent("OpenSV2ExtendControl.lua")
     let controlMarker = "-- Open SV2 Loader managed Extend control sidebar."
     if let previousControl = try? String(contentsOf: controlTarget, encoding: .utf8), previousControl.hasPrefix(controlMarker) {

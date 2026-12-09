@@ -33,6 +33,7 @@ extern int loader_audio_host_install(void);
 extern int loader_audio_capability_install(void);
 extern int loader_remote_render_panel_install(void);
 extern void loader_lua_editor_autostart(void);
+extern void loader_auto_script_start(void);
 extern int network_gate_set(int blocked);
 extern int network_gate_get(void);
 extern int network_gate_plugin_get(const char *url, loader_http_completion completion, void *context);
@@ -95,6 +96,7 @@ static void initialize(void *context) {
     }
     loader_load_plugin_packages(&api);
     loader_lua_editor_autostart();
+    loader_auto_script_start();
     const char *path = getenv("LOADER_PROBE_PLUGIN");
     if (!path) { log_message("plugin-path-absent"); return; }
     plugin = dlopen(path, RTLD_NOW | RTLD_LOCAL);
