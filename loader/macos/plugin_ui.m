@@ -139,6 +139,7 @@ void loader_plugin_ui_register_runtimes(int luaReady,int jsReady){
    @[@"exports.snapshot",@"读取导出状态",@"音频导出",@"exports"],@[@"exports.start",@"开始导出",@"音频导出",@"exports"],@[@"exports.status",@"查询导出任务",@"音频导出",@"exports"],@[@"exports.cancel",@"取消导出任务",@"音频导出",@"exports"],
    @[@"selection.read",@"读取工程与选区",@"工程与音高",@"editor"],@[@"notes.set_pitch",@"修改音符音高",@"工程与音高",@"editor"],@[@"pitch.read_range",@"读取音高曲线",@"工程与音高",@"editor"],@[@"pitch.replace_range",@"修改音高曲线",@"工程与音高",@"editor"],
    @[@"transport.status",@"读取播放状态",@"播放",@"editor"],@[@"transport.play",@"开始播放",@"播放",@"editor"],@[@"transport.stop",@"停止播放",@"播放",@"editor"],
+   @[@"audio.fetch",@"下载音频",@"音频轨",@"audio"],@[@"audio.compose",@"合成音频文件",@"音频轨",@"audio"],@[@"audio.attach",@"放置到音频轨",@"音频轨",@"audio"],
    @[@"http.start",@"发起本地或在线请求",@"HTTP 请求",@"http"],@[@"http.status",@"查询请求结果",@"HTTP 请求",@"http"],@[@"http.cancel",@"取消请求",@"HTTP 请求",@"http"]];
   for(NSArray *field in functions)[fields addObject:@{@"key":field[0],@"title":field[1],@"detail":field[0],@"section":field[2],@"legacyGroup":field[3],@"type":@"boolean",@"default":@YES}];
   [fields addObject:@{@"key":@"showDetails",@"title":@"显示运行详情",@"type":@"boolean",@"default":@NO}];

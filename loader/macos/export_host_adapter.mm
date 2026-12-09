@@ -98,7 +98,11 @@ static NSDictionary *perform(void *closure){
  }
  return success(publicJob(job));
 }
-static void observeAfter(void *closure,const Arguments *arguments){if(NSThread.isMainThread && captureToken && arguments && arguments->count==0 && NSProcessInfo.processInfo.systemUptime-captureTime<=.5){captures++;if(captures==1)captured=perform(closure);}}
+extern "C" int loader_audio_capture_pending(void);
+extern "C" void loader_audio_capture_perform(void*);
+static void observeAfter(void *closure,const Arguments *arguments){
+ if(NSThread.isMainThread && arguments && arguments->count==0 && loader_audio_capture_pending()){uintptr_t context=0,root=0;loader_audio_capture_perform(readMemory((uintptr_t)closure+8,&context,8) && readMemory(context+8,&root,8)?(void*)root:nullptr);return;}
+ if(NSThread.isMainThread && captureToken && arguments && arguments->count==0 && NSProcessInfo.processInfo.systemUptime-captureTime<=.5){captures++;if(captures==1)captured=perform(closure);}}
 static BOOL install(){
  char path[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),path,sizeof path);if(!strstr(path,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original") && !strstr(path,"/SV2 Loader Probe.app/Contents/MacOS/synthv-studio-original"))return NO;
  const struct mach_header_64 *header=nullptr;unsigned image=0;for(unsigned i=0;i<_dyld_image_count();i++){auto h=_dyld_get_image_header(i);if(h && h->filetype==MH_EXECUTE){header=(const struct mach_header_64*)h;image=i;break;}}if(!header)return NO;
@@ -123,6 +127,7 @@ extern "C" __attribute__((visibility("hidden"))) void loader_export_observe_afte
  catch(...){captures=~0U;}
 }
 extern "C" int loader_export_host_install(void){return NSThread.isMainThread && (original || install())?0:-1;}
+extern "C" int loader_export_hook_ready(void){return original!=nullptr;}
 extern "C" NSDictionary *loader_export_call(NSString *method,NSDictionary *arguments){
  if(!NSThread.isMainThread)return failure(@"MAIN_THREAD_REQUIRED");if(![arguments isKindOfClass:NSDictionary.class])return failure(@"INVALID_ARGUMENT");
  if([method isEqual:@"export.native_status"])return success(@{@"available":@(original!=nullptr)});
@@ -151,5 +156,6 @@ extern "C" NSDictionary *loader_export_call(NSString *method,NSDictionary *argum
 }
 #else
 extern "C" int loader_export_host_install(void){return -1;}
+extern "C" int loader_export_hook_ready(void){return 0;}
 extern "C" NSDictionary *loader_export_call(NSString *method,NSDictionary *arguments){(void)method;(void)arguments;return @{@"ok":@NO,@"error":@{@"code":@"EXPORT_NATIVE_UNAVAILABLE"}};}
 #endif

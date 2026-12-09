@@ -92,6 +92,22 @@ function M.exports.snapshot(callback) return M.call('exports.snapshot', {}, call
 function M.exports.start(options, callback) return M.call('exports.start', options, callback) end
 function M.exports.status(jobId, callback) return M.call('exports.status', {jobId=jobId}, callback) end
 function M.exports.cancel(jobId, callback) return M.call('exports.cancel', {jobId=jobId}, callback) end
+M.audio = {}
+function M.audio.fetch(options, callback) return M.call('audio.fetch', options, callback) end
+function M.audio.compose(options, callback) return M.call('audio.compose', options, callback) end
+function M.audio.attachable()
+  local status = M.request('audio.native_status', {})
+  return status ~= nil and status.attachable == true
+end
+-- Synchronous: the native side resolves the project from this script's own getter call.
+function M.audio.attach(options)
+  local scope, failure = M.request('audio.capture.begin', {operation = 'attach', arguments = options})
+  if not scope then return nil, failure end
+  local ok, why = pcall(function() SV:getProject() end)
+  local result, ended = M.request('audio.capture.end', {token = scope.token})
+  if not ok then return nil, {code = 'PROJECT_GETTER_FAILED', message = tostring(why)} end
+  return result, ended
+end
 function M.runtimeInfo() return M.request('runtime.info') end
 function M.capabilities() return M.request('runtime.capabilities') end
 -- Voicebank and export APIs will only be advertised after native adapters pass

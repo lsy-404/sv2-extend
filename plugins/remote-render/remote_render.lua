@@ -1,0 +1,331 @@
+local M = {}
+
+local SCAN_MS, EVENT_WAIT, BATCH_BYTES, MAX_BACKOFF_MS = 1500, 5, 60 * 1024, 30000
+
+local function log(...)
+  local args = table.pack(...)
+  pcall(function() SV:print('[Remote Render]', table.unpack(args, 1, args.n)) end)
+end
+
+-- Entry scripts set package.path to the Lua Extend module directory before calling run().
+function M.run()
+  local Extend, json, core = require('sv2_extend'), require('sv2_extend_json'), require('remote_render_core')
+  local base = SV:showInputBox('Remote Render', 'Server URL', 'http://127.0.0.1:8790'):gsub('^%s+', ''):gsub('%s+$', ''):gsub('/+$', '')
+  if base == '' then SV:finish(); return end
+  local token = SV:showInputBox('Remote Render', 'Access token (optional)', ''):gsub('%s+', '')
+
+  local info, voice, sessionId
+  local lastSeq = 0
+  local declared = {}     -- trackId -> signature of the last accepted declaration
+  local tracks = {}       -- trackId -> {index, segments, byKey}
+  local mixes = {}        -- trackId -> {managedName, clips = {key -> {path, at}}, dirty, busy, file, previous}
+  local inflight = {}
+  local forceFull = false
+
+  local function authHeaders(extra)
+    local h = extra or {}
+    if token ~= '' then h.Authorization = 'Bearer ' .. token end
+    return h
+  end
+
+  local function request(method, path, body, callback)
+    local options = {url = base .. path, method = method, headers = authHeaders(body and {['Content-Type'] = 'application/json'} or nil), body = body}
+    return Extend.http.request(options, function(response, failure)
+      if not response then callback(nil, failure or {code = 'HTTP_FAILED'}); return end
+      local ok, decoded = pcall(json.decode, response.body or 'null')
+      if response.status >= 400 then
+        local e = ok and type(decoded) == 'table' and decoded.error
+        callback(nil, {code = e and e.code or ('HTTP_' .. response.status), message = e and e.message, status = response.status})
+      elseif not ok then callback(nil, {code = 'INVALID_RESPONSE'})
+      else callback(decoded, nil) end
+    end)
+  end
+
+  -- Each vocal track is mirrored by one instrumental track whose file is the mix of its rendered phrases.
+  local attachable = Extend.audio ~= nil and Extend.audio.attachable()
+  local sequence = 0
+
+  local function cacheDirectory()
+    local file = SV:getProject():getFileName() or ''
+    if file ~= '' then return (file:gsub('%.[^./\\]*$', '')) .. '.remote-render' end
+    return (os.getenv('OPEN_SV2_LOADER_DATA_DIR') or os.getenv('OPEN_SV2_HOST_DATA_DIR')):gsub('\\', '/') .. '/plugin-data/remote-render'
+  end
+
+  local function mixFor(trackId)
+    mixes[trackId] = mixes[trackId] or {clips = {}}
+    return mixes[trackId]
+  end
+
+  local function managedIndex(mix)
+    if not mix.managedName then return nil end
+    local project = SV:getProject()
+    for i = 1, project:getNumTracks() do
+      local track = project:getTrack(i)
+      local main = track:getGroupReference(1)
+      if track:getName() == mix.managedName and main and main:isInstrumental() then return i end
+    end
+    return nil
+  end
+
+  local function keepClips(trackId, byKey)
+    local mix = mixes[trackId]
+    if not mix then return end
+    for key in pairs(mix.clips) do
+      if not (byKey and byKey[key]) then mix.clips[key] = nil; mix.dirty = true end
+    end
+  end
+
+  local function onReady(trackId, descriptor)
+    local track, key, a = tracks[trackId], descriptor.key, descriptor.audio
+    if not (attachable and track and key and a and a.url and track.byKey[key]) then return end
+    local mix = mixFor(trackId)
+    if mix.clips[key] or inflight[trackId .. key] then return end
+    inflight[trackId .. key] = true
+    local url = a.url:match('^https?://') and a.url or (base .. a.url)
+    local at = track.byKey[key].start + (a.offset or 0)
+    Extend.audio.fetch({url = url, headers = url:sub(1, #base) == base and authHeaders() or nil, directory = cacheDirectory(), name = key}, function(fetched, e)
+      inflight[trackId .. key] = nil
+      if not fetched then log('fetch failed', key, e and e.code); return end
+      local current = tracks[trackId]
+      if current and current.byKey[key] then
+        mix.clips[key] = {path = fetched.path, at = at}
+        mix.dirty = true
+      end
+    end)
+  end
+
+  local function handleReady(trackId, list)
+    for _, d in ipairs(list or {}) do onReady(d.trackId or trackId, d) end
+  end
+
+  local function publishMix(trackId, mix)
+    local index = managedIndex(mix)
+    local clips = {}
+    for _, clip in pairs(mix.clips) do clips[#clips + 1] = clip end
+    if #clips == 0 then
+      if index then SV:getProject():removeTrack(index) end
+      mix.file, mix.previous = nil, nil
+      return
+    end
+    mix.busy = true
+    sequence = sequence + 1
+    local output = cacheDirectory() .. '/' .. trackId .. '-' .. os.time() .. '-' .. sequence .. '.wav'
+    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, remove = mix.previous and {mix.previous} or nil}, function(composed, e)
+      mix.busy = false
+      if not composed then log('compose failed', trackId, e and e.code); mix.dirty = true; return end
+      index = managedIndex(mix)
+      local attached, ae = Extend.audio.attach({path = output, trackIndex = index or 0})
+      if not attached then log('attach failed', trackId, ae and ae.code); mix.dirty = true; return end
+      if attached.created then SV:getProject():getTrack(attached.trackIndex):setName(mix.managedName) end
+      mix.previous, mix.file = mix.file, output
+    end)
+  end
+
+  local function mixLoop()
+    for trackId, mix in pairs(mixes) do
+      if mix.dirty and not mix.busy then
+        mix.dirty = false
+        local ok, why = pcall(publishMix, trackId, mix)
+        if not ok then log('publish failed', trackId, tostring(why)); mix.busy = false end
+      end
+    end
+    SV:setTimeout(700, mixLoop)
+  end
+
+  -- Project scan.
+  local function curveReader(group, offset, axis)
+    return function(name, lo, hi)
+      local ok, automation = pcall(group.getParameter, group, name)
+      if not ok or not automation then return nil end
+      local points = automation:getPoints(axis:getBlickFromSeconds(lo) - offset, axis:getBlickFromSeconds(hi) - offset)
+      local out = {}
+      for i, p in ipairs(points) do out[i] = {axis:getSecondsFromBlick(p[1] + offset), p[2]} end
+      return out
+    end
+  end
+
+  local function scan()
+    local project = SV:getProject()
+    local axis = project:getTimeAxis()
+    local result = {}
+    for ti = 1, project:getNumTracks() do
+      local track = project:getTrack(ti)
+      local notes, readers = {}, {}
+      for gi = 1, track:getNumGroups() do
+        local ref = track:getGroupReference(gi)
+        if not ref:isInstrumental() then
+          local group, offset = ref:getTarget(), ref:getTimeOffset()
+          local reader = curveReader(group, offset, axis)
+          for ni = 1, group:getNumNotes() do
+            local n = group:getNote(ni)
+            local onset = offset + n:getOnset()
+            notes[#notes + 1] = {start = axis:getSecondsFromBlick(onset), ['end'] = axis:getSecondsFromBlick(onset + n:getDuration()),
+              pitch = n:getPitch(), lyrics = n:getLyrics(), phonemes = n:getPhonemes(), reader = reader}
+          end
+        end
+      end
+      if #notes > 0 then
+        table.sort(notes, function(a, b) if a.start ~= b.start then return a.start < b.start end return a.pitch < b.pitch end)
+        local segments = {}
+        for _, list in ipairs(core.segmentNotes(notes, info)) do
+          segments[#segments + 1] = core.buildSegment(voice, list, function(name, lo, hi)
+            local merged = {}
+            local seen = {}
+            for _, n in ipairs(list) do
+              if not seen[n.reader] then
+                seen[n.reader] = true
+                for _, p in ipairs(n.reader(name, lo, hi) or {}) do merged[#merged + 1] = p end
+              end
+            end
+            table.sort(merged, function(a, b) return a[1] < b[1] end)
+            return merged
+          end)
+        end
+        local id = 't' .. core.fnv1a(ti .. ':' .. track:getName())
+        local byKey = {}
+        for _, s in ipairs(segments) do byKey[s.key] = s end
+        result[id] = {index = ti, name = track:getName(), segments = segments, byKey = byKey}
+      end
+    end
+    return result
+  end
+
+  -- Declaration + upload.
+  local function upload(trackId, keys, done)
+    local track = tracks[trackId]
+    local prefix, suffix = '{"segments":[', '],"trackId":' .. core.canonical(trackId) .. '}'
+    local batches, cur, size = {}, {}, #prefix + #suffix
+    for _, key in ipairs(keys) do
+      local s = track and track.byKey[key]
+      if s then
+        local text = core.canonical(s)
+        if #cur > 0 and size + #text + 1 > BATCH_BYTES then batches[#batches + 1] = cur; cur, size = {}, #prefix + #suffix end
+        cur[#cur + 1] = text
+        size = size + #text + 1
+      end
+    end
+    if #cur > 0 then batches[#batches + 1] = cur end
+    local function step(i)
+      if i > #batches then done(nil); return end
+      request('POST', '/v1/sessions/' .. sessionId .. '/segments', prefix .. table.concat(batches[i], ',') .. suffix, function(r, e)
+        if e then done(e); return end
+        for _, rej in ipairs(r.rejected or {}) do log('rejected', rej.key, rej.code) end
+        step(i + 1)
+      end)
+    end
+    step(1)
+  end
+
+  local function declare(trackId, done)
+    local track = tracks[trackId]
+    local segments = track and track.segments or {}
+    local body = core.canonical({segments = core.declaration(segments)})
+    request('PUT', '/v1/sessions/' .. sessionId .. '/tracks/' .. trackId, body, function(r, e)
+      if e then done(e); return end
+      if track then
+        declared[trackId] = core.signature(segments)
+        mixFor(trackId).managedName = track.name .. ' (Remote)'
+        keepClips(trackId, track.byKey)
+      else
+        declared[trackId] = nil
+        keepClips(trackId, nil)
+      end
+      handleReady(trackId, r.ready)
+      upload(trackId, r.missing or {}, done)
+    end)
+  end
+
+  local function createSession(callback)
+    local name = (SV:getProject():getFileName() or ''):match('([^/\\]*)$')
+    request('POST', '/v1/sessions', core.canonical({project = name ~= '' and name or 'untitled'}), function(r, e)
+      if e then callback(e); return end
+      sessionId, lastSeq, declared, forceFull = r.sessionId, 0, {}, false
+      callback(nil)
+    end)
+  end
+
+  local function retryDelay(failures) return math.min(MAX_BACKOFF_MS, SCAN_MS * 2 ^ failures) end
+
+  -- Handles SESSION_NOT_FOUND once for both loops.
+  local function lost(e)
+    if e.code == 'SESSION_NOT_FOUND' then
+      sessionId, forceFull = nil, true
+      return true
+    end
+    return false
+  end
+
+  local scanFailures = 0
+  local function tick()
+    local function schedule(failed)
+      scanFailures = failed and scanFailures + 1 or 0
+      SV:setTimeout(failed and retryDelay(scanFailures) or SCAN_MS, tick)
+    end
+    if not sessionId then
+      createSession(function(e) if e then log('session failed', e.code); schedule(true) else tick() end end)
+      return
+    end
+    local ok, current = pcall(scan)
+    if not ok then log('scan failed', tostring(current)); schedule(true); return end
+    tracks = current
+    local segmentsById = {}
+    for id, t in pairs(current) do segmentsById[id] = t.segments end
+    local changed = core.changedTracks(forceFull and {} or declared, segmentsById)
+    local function step(i)
+      if i > #changed then schedule(false); return end
+      declare(changed[i], function(e)
+        if e then
+          log('sync failed', changed[i], e.code)
+          if lost(e) then tick() else schedule(true) end
+          return
+        end
+        step(i + 1)
+      end)
+    end
+    step(1)
+  end
+
+  local eventFailures = 0
+  local function poll()
+    if not sessionId then SV:setTimeout(SCAN_MS, poll); return end
+    local id = sessionId
+    request('GET', '/v1/sessions/' .. id .. '/events?after=' .. lastSeq .. '&wait=' .. EVENT_WAIT, nil, function(r, e)
+      if e then
+        eventFailures = eventFailures + 1
+        if e.code ~= 'SESSION_NOT_FOUND' then log('events failed', e.code) end
+        if lost(e) then SV:setTimeout(0, poll) else SV:setTimeout(retryDelay(eventFailures), poll) end
+        return
+      end
+      eventFailures = 0
+      if id == sessionId then
+        for _, ev in ipairs(r.events or {}) do
+          if ev.type == 'ready' then onReady(ev.trackId, ev)
+          elseif ev.type == 'failed' then log('render failed', ev.key, ev.error and ev.error.code) end
+          if ev.seq and ev.seq > lastSeq then lastSeq = ev.seq end
+        end
+        if r.seq and r.seq > lastSeq then lastSeq = r.seq end
+      end
+      SV:setTimeout(0, poll)
+    end)
+  end
+
+  if not attachable then
+    SV:showMessageBoxAsync('Remote Render', 'Native audio placement is unavailable in this Loader. Segments are synced but rendered audio will not be placed.')
+  end
+
+  request('GET', '/v1/info', nil, function(r, e)
+    if e then
+      SV:showMessageBox('Remote Render', 'Cannot reach the server: ' .. tostring(e.code))
+      SV:finish()
+      return
+    end
+    info = r
+    local v = r.voices and r.voices[1]
+    voice = {id = v and v.id or '', language = v and v.language or 'any'}
+    tick()
+    poll()
+    mixLoop()
+  end)
+end
+
+return M

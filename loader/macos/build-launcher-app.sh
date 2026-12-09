@@ -13,6 +13,7 @@ xcrun lipo -create "$source_dir/build/data-launcher-arm64" "$source_dir/build/da
 cp "$source_dir/loader-launcher" "$source_dir/loader-probe.dylib" "$source_dir/network-plugin.dylib" "$source_dir/sv2-mcp.dylib" "$app_dir/Contents/Resources/Native/"
 mkdir -p "$app_dir/Contents/Resources/Native/Lua"
 cp "$source_dir/../../plugins/lua-extend/lua/"*.lua "$app_dir/Contents/Resources/Native/Lua/"
+cp "$source_dir/../../plugins/remote-render/remote_render.lua" "$source_dir/../../plugins/remote-render/remote_render_core.lua" "$app_dir/Contents/Resources/Native/Lua/"
 mkdir -p "$app_dir/Contents/Resources/Native/JavaScript"
 cp "$source_dir/../../plugins/javascript-extend/sv2_extend.js" "$app_dir/Contents/Resources/Native/JavaScript/"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
@@ -23,8 +24,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ExtendLoader</string>
 <key>CFBundleName</key><string>Extend Loader</string>
 <key>CFBundleDisplayName</key><string>Extend Loader</string>
-<key>CFBundleShortVersionString</key><string>0.9.10</string>
-<key>CFBundleVersion</key><string>27</string>
+<key>CFBundleShortVersionString</key><string>0.9.11</string>
+<key>CFBundleVersion</key><string>28</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>

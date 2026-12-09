@@ -29,6 +29,8 @@ extern int loader_javascript_gate_install(void);
 extern int loader_voice_host_install(void);
 extern int loader_http_capability_install(void);
 extern int loader_export_host_install(void);
+extern int loader_audio_host_install(void);
+extern int loader_audio_capability_install(void);
 extern void loader_lua_editor_autostart(void);
 extern int network_gate_set(int blocked);
 extern int network_gate_get(void);
@@ -81,6 +83,8 @@ static void initialize(void *context) {
     loader_plugin_ui_register_runtimes(luaReady,jsReady);
     log_message(loader_voice_host_install()==0?"voice-native-identity-ready":"voice-native-identity-unavailable");
     log_message(loader_export_host_install()==0?"export-native-ready":"export-native-unavailable");
+    log_message(loader_audio_capability_install()==0?"audio-capability-ready":"audio-capability-failed");
+    log_message(loader_audio_host_install()==0?"audio-native-ready":"audio-native-unavailable");
     const char *mcpPath=getenv("OPEN_SV2_MCP_PLUGIN");
     if(mcpPath) {
         void *module=dlopen(mcpPath,RTLD_NOW|RTLD_LOCAL);
