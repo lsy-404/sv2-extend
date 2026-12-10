@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$BuildDirectory,
     [string]$HostExecutable = (Join-Path $env:ProgramFiles 'Synthesizer V Studio 2 Pro/synthv-studio.exe'),
     [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'SV2Extend'),
-    [string[]]$PluginPackage = @()
+    [string[]]$PluginPackage = @(),
+    [switch]$SkipBundledMcp
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -63,7 +64,9 @@ foreach ($process in Get-CimInstance Win32_Process) {
     if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith($install + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Close the managed host before upgrading Loader.' }
 }
 $packages = @()
-$PluginPackage = @((Join-Path $build 'plugins/sv2.mcp')) + $PluginPackage
+if (!$SkipBundledMcp) {
+    $PluginPackage = @((Join-Path $build 'plugins/sv2.mcp')) + $PluginPackage
+}
 foreach ($package in $PluginPackage) {
     $folder = (Resolve-Path -LiteralPath $package).Path
     if (!(Test-Path -LiteralPath $folder -PathType Container)) { throw 'A plugin package must be a directory.' }

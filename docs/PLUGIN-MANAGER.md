@@ -29,4 +29,6 @@ Lua 与 JS 各有独立的函数开关，包括工程声库清单。MCP 工具�
 
 持久启动联网 guard 用于崩溃恢复时在下一次宿主 main 前请求阻断。损坏或不安全的策略文件按阻断处理；它不等于完整联网隔离验证。
 
-上述宿主内队列安装器目前为 macOS 后端。Windows 使用 `loader/windows/install.ps1 -PluginPackage` 在宿主退出后安装原生包，保留升级备份；宿主内下载、排队更新与独立插件删除尚未适配。Windows 设置持久化在 profile，插件面板通过宿主原生分类停靠。Settings Probe 是开发诊断 fixture，不随正式安装注册为插件。
+上述宿主内队列安装器目前为 macOS 后端。Windows 用户从发布页下载所需的独立插件 ZIP，解压后退出受管 SV2，再打开 Windows 安装器，在可选插件页选择解压目录中的 `plugin.json`。若选的是独立 MCP 包，在组件页选择 **Extend Loader only**，以使用所选包。安装器保留升级备份，已有插件不会因跳过可选组件而被删除。
+
+从源码构建时可使用 `loader/windows/install.ps1 -PluginPackage` 安装解压后的包目录。Windows 设置持久化在 profile，插件面板通过宿主原生分类停靠。Windows 宿主内下载、排队更新与独立插件删除尚未适配。Settings Probe 是开发诊断 fixture，不随正式安装注册为插件。
