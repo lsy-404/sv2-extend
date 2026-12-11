@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include "resident_http.h"
+#include "http_access.h"
 @implementation ResidentHTTPCancellation
 @end
 
@@ -19,6 +20,7 @@ int resident_http_request(const char *url, const char *method, NSDictionary *hea
     if(!url || !completion)return LOADER_ERR_INVALID;
     NSString *text=[NSString stringWithUTF8String:url];NSURL *target=[NSURL URLWithString:text];
     if(!target || !([target.scheme isEqualToString:@"http"] || [target.scheme isEqualToString:@"https"]))return LOADER_ERR_INVALID;
+    if (!loader_extension_http_allowed(target.host)) return LOADER_ERR_POLICY_INVALID;
     NSString *verb=[NSString stringWithUTF8String:method ?: "GET"];
     NSDictionary *fields=[headers copy];NSData *data=[payload copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{

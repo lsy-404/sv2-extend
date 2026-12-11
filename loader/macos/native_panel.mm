@@ -1,6 +1,18 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "native_widgets.h"
+#include "../network_settings.h"
+#include "http_access.h"
+
+extern "C" int loader_manual_network_guard(void);
+static network_settings::Controls network;
+static void syncAccess() {
+    loader_extension_http_permissions(network.allowed(true), network.allowed(false));
+}
+extern "C" void loader_network_controls_install(const loader_api_v1 *api) {
+    network.install(api, loader_manual_network_guard);
+    syncAccess();
+}
 #include <map>
 #include <set>
 #include <memory>
@@ -17,6 +29,7 @@ struct Field { NSString *__strong key=nil; NSString *__strong type=nil; NSArray 
 unsigned long nextInstance=0;
 struct Row {void *object; NSString *__strong text;};
 struct Panel {
+ NSTimeInterval networkRefresh=0;
  void *pane; NSString *__strong pluginId; bool script,editing=false,rendering=false; NSDictionary *__strong snapshot=nil; NSString *__strong message=@""; Viewport viewport; native_widgets::Component content; std::vector<std::unique_ptr<Button>> buttons;std::vector<std::unique_ptr<Label>> labels;std::vector<std::unique_ptr<Field>> fields;std::vector<Row> rows;int y=10,width=200;unsigned long generation=0,instance=++nextInstance;Label *messageLabel=nullptr,*statusLabel=nullptr;
  Panel(void *p,NSString *identifier,bool isScript):pane(p),pluginId(identifier),script(isScript){}
  ~Panel(){clear();viewport.destroy();content.destroy();}
@@ -47,6 +60,10 @@ void Panel::layout(){int w=*(int*)((char*)pane+0x40),h=*(int*)((char*)pane+0x44)
  int x=*(int*)((char*)content.object+0x38),cy=*(int*)((char*)content.object+0x3c);bounds(content.object,x,cy,w,MAX(height,y+10));}
 void Panel::checkEditing(){for(auto &f:fields){if([f->type isEqual:@"boolean"]&&f->button.get()!=[f->initial boolValue])editing=true;else if([f->type isEqual:@"choice"]){int i=f->choice.get()-1;if(i>=0&&i<(int)f->choices.count&&![f->choices[i] isEqual:f->initial])editing=true;}else if(![f->type isEqual:@"boolean"]&&![f->type isEqual:@"choice"]){NSString *current=@(f->text.get().c_str());if(![current isEqual:[f->initial description]])editing=true;}}}
 void Panel::refresh(){if(rendering||!viewport.object)return;checkEditing();NSDictionary *reply=loader_plugin_ui_call(@"ui.snapshot",@{});if(![reply[@"ok"] boolValue])return;NSDictionary *next=reply[@"result"];
+ if (!pluginId && !script && network.available && NSProcessInfo.processInfo.systemUptime >= networkRefresh) {
+  networkRefresh = NSProcessInfo.processInfo.systemUptime + 1;
+  if (network.refresh()) snapshot = nil;
+ }
  if(editing&&pluginId){
   NSDictionary *old=nil,*fresh=nil;
   for(NSDictionary *p in snapshot[@"plugins"])if([p[@"id"] isEqual:pluginId])old=p;
@@ -96,7 +113,16 @@ void Panel::render(){if(!viewport.object||!content.object||rendering)return;rend
  addRows(before,sidebarRows.count);
  }
  }
- else {text(@"插件",true);action(@"显示 Extend 入口",@"entry",nil,nil,true,[snapshot[@"extendEntryVisible"] boolValue]);action(@"检查插件更新",@"check",nil,nil,false,false);action(@"安装新插件…",@"local",nil,nil,false,false);action(@"从链接安装…",@"url",nil,nil,false,false);NSDictionary *manager=snapshot[@"manager"];text(manager[@"status"]?:@"");for(NSDictionary *p in manager[@"pending"]){text([NSString stringWithFormat:@"%@：%@ %@",[p[@"operation"] isEqual:@"remove"]?@"待删除":@"待重启",p[@"name"],p[@"version"]]);if([p[@"operation"] isEqual:@"remove"])action(@"取消删除",@"cancel",p[@"id"],nil,false,false);}for(NSDictionary *u in manager[@"updates"])action([NSString stringWithFormat:@"更新 %@ 至 %@",u[@"name"],u[@"version"]],@"update",u[@"id"],nil,false,false);
+ else {
+  if (network.available) {
+   text(@"联网控制",true);
+   text(@(network.status));
+   if (*network.host_action) action(@(network.caption()),@"network",nil,@(network.host_action),false,false);
+   action(@"允许扩展请求本机服务",@"network",nil,@"local",true,network.allowed(true));
+   action(@"允许扩展请求外部服务",@"network",nil,@"online-http",true,network.allowed(false));
+   if (*network.message) text(@(network.message));
+  }
+  text(@"插件",true);action(@"显示 Extend 入口",@"entry",nil,nil,true,[snapshot[@"extendEntryVisible"] boolValue]);action(@"检查插件更新",@"check",nil,nil,false,false);action(@"安装新插件…",@"local",nil,nil,false,false);action(@"从链接安装…",@"url",nil,nil,false,false);NSDictionary *manager=snapshot[@"manager"];text(manager[@"status"]?:@"");for(NSDictionary *p in manager[@"pending"]){text([NSString stringWithFormat:@"%@：%@ %@",[p[@"operation"] isEqual:@"remove"]?@"待删除":@"待重启",p[@"name"],p[@"version"]]);if([p[@"operation"] isEqual:@"remove"])action(@"取消删除",@"cancel",p[@"id"],nil,false,false);}for(NSDictionary *u in manager[@"updates"])action([NSString stringWithFormat:@"更新 %@ 至 %@",u[@"name"],u[@"version"]],@"update",u[@"id"],nil,false,false);
  NSMutableSet *registered=[NSMutableSet set];for(NSDictionary *p in snapshot[@"plugins"])[registered addObject:p[@"id"]];for(NSDictionary *p in manager[@"installed"])if(![registered containsObject:p[@"id"]]){text(p[@"name"],true);action(@"随宿主启动（重启生效）",@"package",p[@"id"],nil,true,[p[@"enabled"] boolValue]);action(@"删除插件（重启生效）",@"remove",p[@"id"],nil,false,false);}
  for(NSDictionary *p in snapshot[@"plugins"]){NSString *pid=p[@"id"];text(p[@"name"],true);for(NSDictionary *package in manager[@"installed"])if([package[@"id"] isEqual:pid]){action(@"随宿主启动（重启生效）",@"package",pid,nil,true,[package[@"enabled"] boolValue]);action(@"删除插件（重启生效）",@"remove",pid,nil,false,false);}for(NSDictionary *f in p[@"settings"])if([f[@"key"] isEqual:@"enabled"]&&[f[@"type"] isEqual:@"boolean"])action(@"启用插件",@"setting",pid,@"enabled",true,[p[@"values"][@"enabled"] boolValue]);if(![@[@"已就绪",@"已启用"] containsObject:p[@"status"]])text(p[@"status"]);action(@"显示右侧面板入口",@"visible",pid,nil,true,[p[@"visible"] boolValue]);action(@"打开插件面板",@"open",pid,nil,false,false);}}
  text(message);if(!labels.empty())messageLabel=labels.back().get();if(!pluginId)action(@"刷新插件列表",@"reload",nil,nil,false,false);layout();rendering=false;}
@@ -130,6 +156,15 @@ void Panel::event(NSString *action,NSString *identifier,NSString *key,bool state
  };
 
  NSNumber *gen=snapshot[@"generation"]?:@0,*mgen=snapshot[@"manager"][@"generation"]?:@0;
+ if ([action isEqual:@"network"]) {
+  if ([key isEqual:@"local"] || [key isEqual:@"online-http"]) {
+   network.change_access([key isEqual:@"local"] ? network_settings::Local : network_settings::Online,state);
+   syncAccess();
+  } else network.change_host(key.UTF8String);
+  auto live=panels.find(owner);
+  if(live!=panels.end() && live->second->instance==identity)live->second->render();
+  return;
+ }
  if([action isEqual:@"entry"]){apply(@"ui.set_extend_visible",@{@"generation":gen,@"visible":@(state)});return;}
  if([action isEqual:@"setting"]){apply(@"ui.set_setting",@{@"id":identifier,@"key":key,@"value":@(state),@"generation":gen});return;}
  if([action isEqual:@"visible"]){apply(@"ui.set_visible",@{@"id":identifier,@"visible":@(state),@"generation":gen});return;}

@@ -1,3 +1,4 @@
+#include "managed_application.h"
 // Supported-build JS adapter. Changes only the managed process's private builtin
 // registration-table page. VM allocations/conversion use the HOST's own helpers.
 // The tiny read-only context/string layout below is pinned to a full code profile;
@@ -60,8 +61,7 @@ int loader_javascript_gate_install(void) {
 #if defined(__arm64__)
     if(original)return 0;
     if(!pthread_main_np())return -1;
-    char executable[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),executable,sizeof executable);
-    if(!strstr(executable,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original") && !strstr(executable,"/SV2 Loader Probe.app/Contents/MacOS/synthv-studio-original"))return -1;
+    if(!loader_managed_application(YES))return -1;
     uint32_t image=0;const struct mach_header_64 *header=NULL;
     for(uint32_t i=0;i<_dyld_image_count();i++){const struct mach_header *candidate=_dyld_get_image_header(i);if(candidate && candidate->filetype==MH_EXECUTE){image=i;header=(const void*)candidate;break;}}
     if(!header)return -1;

@@ -1,3 +1,4 @@
+#include "managed_application.h"
 // Supported-build resident WAV export. Only scoped current-project callbacks
 // touch native objects. Persistent jobs contain values and paths, never pointers.
 #import <Foundation/Foundation.h>
@@ -104,7 +105,7 @@ static void observeAfter(void *closure,const Arguments *arguments){
  if(NSThread.isMainThread && arguments && arguments->count==0 && loader_audio_capture_pending()){uintptr_t context=0,root=0;loader_audio_capture_perform(readMemory((uintptr_t)closure+8,&context,8) && readMemory(context+8,&root,8)?(void*)root:nullptr);return;}
  if(NSThread.isMainThread && captureToken && arguments && arguments->count==0 && NSProcessInfo.processInfo.systemUptime-captureTime<=.5){captures++;if(captures==1)captured=perform(closure);}}
 static BOOL install(){
- char path[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),path,sizeof path);if(!strstr(path,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original") && !strstr(path,"/SV2 Loader Probe.app/Contents/MacOS/synthv-studio-original"))return NO;
+ if(!loader_managed_application(YES))return NO;
  const struct mach_header_64 *header=nullptr;unsigned image=0;for(unsigned i=0;i<_dyld_image_count();i++){auto h=_dyld_get_image_header(i);if(h && h->filetype==MH_EXECUTE){header=(const struct mach_header_64*)h;image=i;break;}}if(!header)return NO;
  const uint8_t uuid[16]={0xac,0xfe,0xfc,0x17,0x25,0xc2,0x34,0xd5,0xb2,0x8a,0xe8,0xbf,0x6f,0xfb,0x32,0xb4};BOOL matched=NO;auto command=(const struct load_command*)(header+1);for(unsigned i=0;i<header->ncmds;i++){if(command->cmd==LC_UUID)matched=!memcmp(((const struct uuid_command*)command)->uuid,uuid,16);command=(const struct load_command*)((const char*)command+command->cmdsize);}if(!matched)return NO;slide=_dyld_get_image_vmaddr_slide(image);
  struct Check{uintptr_t address;size_t length;const char *hash;};Check checks[]={

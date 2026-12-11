@@ -1,3 +1,5 @@
+#include "managed_application.h"
+#include "http_access.h"
 // Remote audio placement: downloads and composes WAV files, and attaches a file
 // to an instrumental track through the host's own audio-track import routine.
 #import <Foundation/Foundation.h>
@@ -109,6 +111,7 @@ void fetch(NSDictionary *args,loader_json_completion complete,void *context){
  }else if(!isDirectory){reply(failure(@"DIRECTORY_UNWRITABLE"),complete,context);return;}
  NSData *existing=[NSData dataWithContentsOfFile:path];Wave cached;
  if(existing && parseWave(existing,cached)){NSMutableDictionary *result=[describe(cached) mutableCopy];result[@"path"]=path;result[@"cached"]=@YES;reply(success(result),complete,context);return;}
+ if(!loader_extension_http_allowed(parts.host)){reply(failure(@"HTTP_ACCESS_DENIED"),complete,context);return;}
  struct Pending {loader_json_completion complete;void *context;};
  NSDictionary *job=@{@"path":path};auto *pending=new Pending{complete,context};
  void *opaque=(__bridge_retained void*)@[job,[NSValue valueWithPointer:pending]];
@@ -130,6 +133,7 @@ void upload(NSDictionary *args,loader_json_completion complete,void *context){
  NSURLComponents *parts=[url isKindOfClass:NSString.class]?[NSURLComponents componentsWithString:url]:nil;
  if(!parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user || parts.password || url.length>8192 || !validWavPath(path) || ![@[@"PUT",@"POST"] containsObject:method] || (headers && (![headers isKindOfClass:NSDictionary.class] || headers.count>16))){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
  for(id key in headers)if(![key isKindOfClass:NSString.class] || ![headers[key] isKindOfClass:NSString.class] || [headers[key] rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
+ if(!loader_extension_http_allowed(parts.host)){reply(failure(@"HTTP_ACCESS_DENIED"),complete,context);return;}
  NSData *data=[NSData dataWithContentsOfFile:path];Wave wave;
  if(!data || data.length>16*1024*1024 || !parseWave(data,wave)){reply(failure(@"INVALID_AUDIO"),complete,context);return;}
  NSMutableDictionary *fields=[headers?:@{} mutableCopy];fields[@"Content-Type"]=@"audio/wav";
@@ -192,7 +196,7 @@ NSDictionary *attach(uintptr_t root){
 }
 
 BOOL install(){
- char path[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),path,sizeof path);if(!strstr(path,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original") && !strstr(path,"/SV2 Loader Probe.app/Contents/MacOS/synthv-studio-original"))return NO;
+ if(!loader_managed_application(YES))return NO;
  const struct mach_header_64 *header=nullptr;unsigned image=0;for(unsigned i=0;i<_dyld_image_count();i++){auto h=_dyld_get_image_header(i);if(h && h->filetype==MH_EXECUTE){header=(const struct mach_header_64*)h;image=i;break;}}if(!header)return NO;
  const uint8_t uuid[16]={0xac,0xfe,0xfc,0x17,0x25,0xc2,0x34,0xd5,0xb2,0x8a,0xe8,0xbf,0x6f,0xfb,0x32,0xb4};BOOL matched=NO;auto command=(const struct load_command*)(header+1);for(unsigned i=0;i<header->ncmds;i++){if(command->cmd==LC_UUID)matched=!memcmp(((const struct uuid_command*)command)->uuid,uuid,16);command=(const struct load_command*)((const char*)command+command->cmdsize);}if(!matched)return NO;
  slide=_dyld_get_image_vmaddr_slide(image);

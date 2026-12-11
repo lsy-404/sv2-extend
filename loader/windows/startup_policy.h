@@ -20,6 +20,11 @@ class Service {
  }
 public:
  explicit Service(DWORD thread):thread_(thread){}
+ int manual_guard() const {
+  json value;
+  if (read(value) != LOADER_OK) return LOADER_ERR_POLICY_INVALID;
+  return value["guards"].contains("opensv2.loader:manual-offline") ? 1 : 0;
+ }
  void mark_applied(){applied_=true;}
  int state(loader_startup_network_state_v1 *out)const{
   if(GetCurrentThreadId()!=thread_||!out||out->abi_version!=LOADER_ABI_V1||out->struct_size<sizeof *out)return LOADER_ERR_INVALID;

@@ -1,3 +1,4 @@
+#include "http_access.h"
 // Remote Render side panel: server settings, the voices a server offers, and
 // the status reported by the running Remote Render script.
 #import <Foundation/Foundation.h>
@@ -57,7 +58,8 @@ static void received(int32_t status,int32_t error,const uint8_t *body,size_t len
 static void refresh(void){
  uintptr_t ticket=++fetchGeneration;NSString *url=[server() stringByAppendingString:@"/v1/info"];
  NSURLComponents *parts=[NSURLComponents componentsWithString:url];
- if(!parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length){voices=nil;serverInfo=nil;connection=@"地址无效";publish();return;}
+ if(!parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user || parts.password){voices=nil;serverInfo=nil;connection=@"地址无效";publish();return;}
+ if(!loader_extension_http_allowed(parts.host)){voices=nil;serverInfo=nil;connection=@"Extend 已禁止此网络请求";publish();return;}
  connection=@"连接中";publish();
  NSDictionary *headers=token().length?@{@"Authorization":[@"Bearer " stringByAppendingString:token()]}:nil;
  if(resident_http_request(url.UTF8String,"GET",headers,nil,nil,received,(void*)ticket)!=LOADER_OK){connection=@"无法连接";publish();}

@@ -3,7 +3,8 @@ param(
     [string]$HostExecutable = (Join-Path $env:ProgramFiles 'Synthesizer V Studio 2 Pro/synthv-studio.exe'),
     [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'SV2Extend'),
     [string[]]$PluginPackage = @(),
-    [switch]$SkipBundledMcp
+    [switch]$SkipBundledMcp,
+    [switch]$EnableNetworkControl
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -62,6 +63,21 @@ foreach ($name in @('sv2_extend.lua', 'sv2_extend_json.lua', 'editor_provider.lu
 }
 foreach ($process in Get-CimInstance Win32_Process) {
     if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith($install + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Close the managed host before upgrading Loader.' }
+}
+$networkHelper = Join-Path $build 'network-helper.exe'
+$networkRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'SV2ExtendNetwork'
+if ($EnableNetworkControl) {
+    $oldHash = $null
+    $networkHash = (Get-FileHash -LiteralPath $networkHelper -Algorithm SHA256).Hash
+    $installedHelper = Join-Path $networkRoot 'network-helper.exe'
+    $installedTarget = Join-Path $networkRoot 'target.txt'
+    if (Test-Path -LiteralPath $networkRoot) {
+        $oldHash = (Get-FileHash -LiteralPath $installedHelper -Algorithm SHA256).Hash
+        $oldTarget = [IO.File]::ReadAllText($installedTarget)
+        if ($oldTarget -ne (Join-Path $profile 'runtime\Synthesizer V Studio 2 Pro\synthv-studio.exe')) {
+            throw 'The network helper belongs to another profile. Its current binding was preserved.'
+        }
+    }
 }
 $packages = @()
 if (!$SkipBundledMcp) {
@@ -136,11 +152,27 @@ foreach ($package in $packages) {
     Copy-Item -LiteralPath $package.path -Destination $target -Recurse
     foreach ($helper in $package.helpers) { [ExecutableIntegrity]::Medium((Join-Path $target $helper)) }
 }
-$managedHost = Join-Path $profile 'runtime/Synthesizer V Studio 2 Pro/synthv-studio.exe'
+$managedHost = Join-Path $profile 'runtime\Synthesizer V Studio 2 Pro\synthv-studio.exe'
 if (Test-Path -LiteralPath $managedHost -PathType Leaf) { [ExecutableIntegrity]::Medium($managedHost) }
 $installedResources = Join-Path $native 'EditorLua'
 New-Item -ItemType Directory -Path $installedResources -Force | Out-Null
 Copy-Item -Path (Join-Path $editorResources '*.lua') -Destination $installedResources -Force
+if ($EnableNetworkControl) {
+    $prepareArgs = '--prepare-host "' + $hostFile.FullName + '" "' + $profile + '"'
+    $prepared = Start-Process -FilePath (Join-Path $native 'ExtendLauncher.exe') -ArgumentList $prepareArgs -Wait -PassThru
+    if ($prepared.ExitCode -ne 0) { throw "Cannot prepare the managed application ($($prepared.ExitCode))." }
+    if (!$oldHash -or $oldHash -ne $networkHash) {
+        $script = if ($oldHash) { 'update-network-helper.ps1' } else { 'install-network-helper.ps1' }
+        $params = '-NoProfile -ExecutionPolicy RemoteSigned -File "' + (Join-Path $PSScriptRoot $script) + '" -Helper "' + $networkHelper +
+            '" -ExpectedSha256 ' + $networkHash + ' -Profile "' + $profile + '" -UserSid ' + $identity
+        if ($oldHash) { $params += ' -ExpectedOldSha256 ' + $oldHash + ' -ExpectedOldProfile "' + $profile + '"' }
+        $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        $helperSetup = Start-Process -FilePath $powershell -Verb RunAs -ArgumentList $params -Wait -PassThru
+        if ($helperSetup.ExitCode -ne 0) { throw 'Network helper setup failed.' }
+    }
+    if ((Get-FileHash -LiteralPath $installedHelper -Algorithm SHA256).Hash -ne $networkHash -or
+        [IO.File]::ReadAllText($installedTarget) -ne $managedHost) { throw 'Invalid network helper installation.' }
+}
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'Extend Loader.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
@@ -159,6 +191,7 @@ $receipt = [ordered]@{
     shortcut = $shortcutPath
     backup = $backup
     plugins = @($packages | ForEach-Object { $_.id })
+    networkHelperVerified = [bool]$EnableNetworkControl
     runtimeVerified = $false
 }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $install 'installation.json') -Encoding utf8

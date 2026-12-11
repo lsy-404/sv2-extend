@@ -34,7 +34,7 @@ plugin-pending/、plugin-removals/、plugin-transactions/：重启应用的插�
 plugin-backups/、backups/：插件及配置备份
 preferences/：扩展设置、启动联网恢复 guard
 logs/、cache/：运行日志和缓存
-runtimes/<资源指纹>/SV2 Extended.app：受管副本和 receipt
+runtimes/<资源指纹>/<官方应用文件名>.app：受管副本和 receipt
 .profile-host.lock：宿主共享/账号事务独占的内核租约文件
 
 切换和迁移

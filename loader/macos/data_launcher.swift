@@ -254,7 +254,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
         digest.update(data: try Data(contentsOf: file, options: .mappedIfSafe))
     }
     if experimentalIdentity { digest.update(data: Data(("OpenSV2.runtime-layout.v2\n" + hostIdentifier + "\n" + String(isolatedHostData)).utf8)) }
-    digest.update(data: Data("OpenSV2.preserve-host-presentation.v1\n".utf8))
+    digest.update(data: Data(("OpenSV2.preserve-host-presentation.v2\n" + source.lastPathComponent).utf8))
     let hostDisplayName = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? source.deletingPathExtension().lastPathComponent
     digest.update(data: Data(("OpenSV2.script-http-policy.v1\n" + String(settings.allowScriptHTTPLocal) + "\n" + String(settings.allowScriptHTTPOnline)).utf8))
     let fingerprint = digest.finalize().map { String(format: "%02x", $0) }.joined()
@@ -276,7 +276,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     try fm.createDirectory(at: runtimes, withIntermediateDirectories: true)
     let staging = runtimes.appendingPathComponent(".prepare-\(UUID().uuidString)")
     try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-    let app = staging.appendingPathComponent("SV2 Extended.app")
+    let app = staging.appendingPathComponent(source.lastPathComponent)
     _ = try run("/usr/bin/ditto", [source.path, app.path])
     let macOS = app.appendingPathComponent("Contents/MacOS")
     try fm.moveItem(at: macOS.appendingPathComponent(executable), to: macOS.appendingPathComponent("synthv-studio-original"))
@@ -304,7 +304,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
         _ = try run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", hostIdentifier, "--options", "runtime", "--entitlements", entitlementsFile.path, target.path])
     }
     _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-    let receipt = RuntimeReceipt(fingerprint: fingerprint, sourceApplication: source.path, sourceVersion: version, appDirectory: destination.appendingPathComponent("SV2 Extended.app").path, createdAt: ISO8601DateFormatter().string(from: Date()), hostBundleIdentifier: hostIdentifier)
+    let receipt = RuntimeReceipt(fingerprint: fingerprint, sourceApplication: source.path, sourceVersion: version, appDirectory: destination.appendingPathComponent(source.lastPathComponent).path, createdAt: ISO8601DateFormatter().string(from: Date()), hostBundleIdentifier: hostIdentifier)
     try writeJSON(receipt, to: staging.appendingPathComponent("receipt.json"))
     try fm.moveItem(at: staging, to: destination)
     return receipt
@@ -344,7 +344,7 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if isolation { settings.hostDataNamespace = true }
     if arguments.contains("--legacy-host-data") { settings.hostDataNamespace = false }
 }
-func main() throws {
+@MainActor func main() async throws {
     var settings = try currentSettings(); let previous = settings
     if arguments.contains("--settings") || (arguments.isEmpty && NSEvent.modifierFlags.contains(.option)) { guard let edited = try settingsDialog(settings) else { return }; settings = edited }
     if let i = arguments.firstIndex(of: "--data-dir"), i + 1 < arguments.count {
@@ -371,6 +371,15 @@ func main() throws {
     if arguments.contains("--prepare-only") { print(receipt.appDirectory); return }
     if nativeData == nil { try installLuaResources(root, assets: assetDirectory()) }
     for name in ["logs", "plugins", "plugins/network-probe", "plugins/network-probe/data"] { try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+    if arguments.isEmpty {
+        let configuration = NSWorkspace.OpenConfiguration()
+        var environment = ProcessInfo.processInfo.environment
+        environment["OPEN_SV2_LOADER_DATA_DIR"] = root.path
+        configuration.environment = environment
+        configuration.createsNewApplicationInstance = true
+        _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: receipt.appDirectory), configuration: configuration)
+        return
+    }
     setenv("OPEN_SV2_LOADER_DATA_DIR", root.path, 1)
     let logfile = root.appendingPathComponent("logs/last-launch.log")
     let descriptor = open(logfile.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
@@ -381,7 +390,7 @@ func main() throws {
     executable.withCString { path in argv.withUnsafeMutableBufferPointer { buffer in _ = execv(path, buffer.baseAddress!) } }
     throw LoaderError(message: "Unable to start SV2: \(String(cString: strerror(errno)))")
 }
-do { try main() } catch {
+do { try await main() } catch {
     fputs("Extend Loader: \(error.localizedDescription)\n", stderr)
     if !arguments.contains(where: { $0.hasPrefix("--") }) {
         let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)

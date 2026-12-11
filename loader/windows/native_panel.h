@@ -14,6 +14,7 @@
 #include "native_label.h"
 #include "native_viewport.h"
 #include "../packages/panel_icon.h"
+#include "../network_settings.h"
 #include "../../sdk/include/loader_api.h"
 
 namespace native_panel {
@@ -68,6 +69,7 @@ static json preferences=json::object(),visibility=json::object(),preference_docu
 static bool preferences_writable=false,restore_pending=false;
 static bool (*categories_changed)()=nullptr;
 static uint64_t generation=1;
+static network_settings::Controls network;
 static int (*open_category)(const char*)=nullptr;
 static std::wstring wide(const std::string &s) {
  int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0);
@@ -138,6 +140,14 @@ static bool reconcile(Pane &pane){
   }
  };
  if(pane.id.empty()){
+  if(network.available) {
+   add("extend/network","opensv2.extend","network","label","联网控制",json());
+   add("extend/status","opensv2.extend","status","label",network.status,json());
+   if (*network.host_action) add(std::string("extend/")+network.host_action,"opensv2.extend",network.host_action,"action",network.caption(),json());
+   add("extend/local","opensv2.extend","local","boolean","允许扩展请求本机服务",network.allowed(true));
+   add("extend/online-http","opensv2.extend","online-http","boolean","允许扩展请求外部服务",network.allowed(false));
+   if (*network.message) add("extend/network-message","opensv2.extend","network-message","label",network.message,json());
+  }
   add("extend/visible","opensv2.extend","visible","visible",u8"\u663e\u793a Extend \u5165\u53e3",!visibility.contains("opensv2.extend")||visibility["opensv2.extend"].get<bool>());
   for(const auto &item:plugins){auto &id=item.first;auto &plugin=item.second;add(id+"/title",id,"title","label",plugin.descriptor["name"],json());for(const auto &field:plugin.descriptor["settings"])if(field["key"]=="enabled"&&field["type"]=="boolean")add(id+"/enabled",id,"enabled","boolean",u8"启用插件",plugin.values["enabled"],field);bool visible=!visibility.contains(id)||visibility[id].get<bool>();add(id+"/visible",id,"visible","visible",u8"\u663e\u793a\u53f3\u4fa7\u9762\u677f\u5165\u53e3",visible);add(id+"/open",id,"open","open",u8"\u6253\u5f00\u63d2\u4ef6\u9762\u677f",json());}
  }else {
@@ -207,7 +217,20 @@ static void drain(){
   }
   if(changed){events.push_back({control.plugin,control.key,control.type,value});}
  }
- for(auto &event:events){if(event.plugin=="opensv2.extend"&&event.type=="visible"){if(set_visibility(event.plugin,event.value.get<bool>()))commit_value(event.plugin,event.key,event.type,event.value,false);else commit_value(event.plugin,event.key,event.type,event.value,true);continue;}auto found=plugins.find(event.plugin);if(found==plugins.end())continue;
+ for(auto &event:events){
+  if(event.plugin=="opensv2.extend" && event.type=="action") {
+   network.change_host(event.key.c_str());
+   refresh_plugin("",true);
+   continue;
+  }
+  if(event.plugin=="opensv2.extend" && event.type=="boolean") {
+   bool local=event.key=="local";
+   network.change_access(local ? network_settings::Local : network_settings::Online,event.value.get<bool>());
+   commit_value(event.plugin,event.key,event.type,network.allowed(local),network.allowed(local)!=event.value.get<bool>());
+   refresh_plugin("",true);
+   continue;
+  }
+  if(event.plugin=="opensv2.extend"&&event.type=="visible"){if(set_visibility(event.plugin,event.value.get<bool>()))commit_value(event.plugin,event.key,event.type,event.value,false);else commit_value(event.plugin,event.key,event.type,event.value,true);continue;}auto found=plugins.find(event.plugin);if(found==plugins.end())continue;
   if(event.type=="action"){notify(event.plugin,{{"kind","action"},{"action",event.key}});continue;}
   if(event.type=="open"){if(open_category)open_category(event.plugin.c_str());continue;}
   if(event.type=="visible"){if(set_visibility(event.plugin,event.value.get<bool>())){commit_value(event.plugin,event.key,event.type,event.value,false);refresh_plugin(event.plugin,true);}else commit_value(event.plugin,event.key,event.type,event.value,true);continue;}
@@ -222,7 +245,16 @@ static void diagnostic(){
  if(GetCurrentThreadId()!=thread_id||!identity||!id||!window||!IsWindow(window)||bounds.right<bounds.left||bounds.bottom<bounds.top||(*id&&!plugins.count(id)))return false;
  DWORD pid=0;if(GetWindowThreadProcessId(window,&pid)!=thread_id||pid!=GetCurrentProcessId())return false;host=window;
  auto found=panes.find(identity);if(found==panes.end()){found=panes.try_emplace(identity,identity,id).first;found->second.window=window;auto &created=found->second;if(!created.viewport.create(identity,owned,thread_id)||!created.content.create(thread_id)||!created.viewport.set_content(created.content.object,false)||!reconcile(created)){bool clean=true;for(auto &item:created.controls)if(!item.second->destroy())clean=false;if(clean&&created.viewport.destroy()&&created.content.destroy())panes.erase(found);return false;}}
- auto &pane=found->second;if(pane.id!=id||pane.window!=window)return false;pane.bounds=bounds;pane.visible=visible;layout(pane);diagnostic();return pane.ready;
+ auto &pane=found->second;if(pane.id!=id||pane.window!=window)return false;
+ if (pane.id.empty() && visible && network.available) {
+  static ULONGLONG refresh_at=0;
+  auto now=GetTickCount64();
+  if (now>=refresh_at) {
+   refresh_at=now+1000;
+   if(network.refresh()) reconcile(pane);
+  }
+ }
+ pane.bounds=bounds;pane.visible=visible;layout(pane);diagnostic();return pane.ready;
 }
 [[maybe_unused]] static void dock_remove(void *identity){if(GetCurrentThreadId()!=thread_id)return;auto found=panes.find(identity);if(found==panes.end())return;bool ok=true;for(auto &item:found->second.controls)if(!item.second->destroy())ok=false;if(ok)ok=found->second.viewport.destroy()&&found->second.content.destroy();if(ok)panes.erase(found);diagnostic();}
 static bool extend_visible(){return !visibility.contains("opensv2.extend")||visibility["opensv2.extend"].get<bool>();}

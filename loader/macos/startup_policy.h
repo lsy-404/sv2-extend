@@ -1,6 +1,7 @@
 #include "loader_api.h"
 int loader_profile_lease_bootstrap(void);
 int loader_startup_policy_should_block(void);
+int loader_manual_network_guard(void);
 void loader_startup_policy_mark_applied(void);
 int loader_set_startup_network_guard(const char*,const char*,int);
 int loader_get_startup_network_policy(loader_startup_network_state_v1*);

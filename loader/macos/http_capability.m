@@ -1,7 +1,8 @@
 // Shared resident HTTP capability for scripting frontends. No account/session state.
 #import <Foundation/Foundation.h>
 #include "resident_http.h"
-#include <arpa/inet.h>
+#include "http_access.h"
+
 extern int network_gate_plugin_get(const char*,loader_http_completion,void*);
 extern int network_gate_plugin_request(const char*,const char*,NSDictionary*,NSData*,loader_http_completion,void*);
 extern int loader_register_capability_provider(const char*,loader_editor_dispatch,void*,const char*);
@@ -49,7 +50,6 @@ static void invoke(const char *method,const char *arguments,loader_json_completi
     BOOL start=strcmp(method,"http.start")==0;
     BOOL generic=start || strcmp(method,"http.request")==0;
     if((!generic && [args count]!=1) || !parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user || parts.password || parts.fragment || url.length>8192){reply(job,@{@"ok":@NO,@"error":@{@"code":@"INVALID_HTTP_REQUEST"}});return;}
-    NSString *host=parts.host.lowercaseString;
     NSString *verb=@"GET";NSDictionary *headers=nil;NSData *payload=nil;
     if(generic){
         NSSet *allowed=[NSSet setWithArray:@[@"url",@"method",@"headers",@"body"]];
@@ -72,11 +72,7 @@ static void invoke(const char *method,const char *arguments,loader_json_completi
             payload=[args[@"body"] dataUsingEncoding:NSUTF8StringEncoding];if(!payload || payload.length>65536)goto invalid;
         }
     }
-    // Per-launch script permissions; these do not alter host network policy.
-    struct in_addr v4;BOOL loopback4=inet_pton(AF_INET,host.UTF8String,&v4)==1 && (ntohl(v4.s_addr)>>24)==127;
-    BOOL local=[host isEqualToString:@"localhost"] || [host hasSuffix:@".localhost"] || loopback4 || [host isEqualToString:@"::1"] || [host isEqualToString:@"[::1]"];
-    const char *permission=getenv(local?"OPEN_SV2_SCRIPT_HTTP_LOCAL":"OPEN_SV2_SCRIPT_HTTP_ONLINE");
-    if(permission && strcmp(permission,"0")==0){reply(job,@{@"ok":@NO,@"error":@{@"code":@"HTTP_ACCESS_DENIED"}});return;}
+    if(!loader_extension_http_allowed(parts.host)){reply(job,@{@"ok":@NO,@"error":@{@"code":@"HTTP_ACCESS_DENIED"}});return;}
     if(start){
         if(!requests)requests=[NSMutableDictionary dictionary];
         if(requests.count>=64){reply(job,@{@"ok":@NO,@"error":@{@"code":@"HTTP_BUSY"}});return;}

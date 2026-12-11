@@ -92,7 +92,7 @@ for ($i=0;$i -lt 2;$i++) {
 $locks=@();$disabled=@();$replacedBinary=$false;$replacedConfig=$false;$ruleChanged=$false
 $suffix=[Guid]::NewGuid().ToString('N');$stagedBinary=Join-Path $directory ('.new-helper-'+$suffix);$stagedConfig=Join-Path $directory ('.new-target-'+$suffix);$backupBinary=Join-Path $directory ('.old-helper-'+$suffix);$backupConfig=Join-Path $directory ('.old-target-'+$suffix)
 try {
-    foreach ($path in @($ExpectedOldProfile,$Profile)) { $locks += [IO.File]::Open([IO.Path]::Combine([IO.Path]::GetFullPath($path),'.host.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read) }
+    foreach ($path in (@($ExpectedOldProfile,$Profile) | Select-Object -Unique)) { $locks += [IO.File]::Open([IO.Path]::Combine([IO.Path]::GetFullPath($path),'.host.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read) }
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='synthv-studio.exe'")) {
         if (-not $process.ExecutablePath -or (Same $process.ExecutablePath $oldTarget) -or (Same $process.ExecutablePath $newTarget)) { throw 'Managed host is running or cannot be inspected' }
     }

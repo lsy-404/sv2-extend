@@ -28,6 +28,7 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 [Components]
 Name: "core"; Description: "Extend Loader (required)"; Types: full core custom; Flags: fixed
 Name: "mcp"; Description: "SV2 MCP"; Types: full
+Name: "network"; Description: "Host network control (requires administrator approval)"; Types: full
 
 [Files]
 Source: "{#BuildDirectory}\ExtendLauncher.exe"; DestDir: "{tmp}\build"
@@ -37,6 +38,9 @@ Source: "{#BuildDirectory}\THIRD-PARTY-NOTICES.txt"; DestDir: "{tmp}\build"
 Source: "{#BuildDirectory}\EditorLua\*"; DestDir: "{tmp}\build\EditorLua"; Flags: recursesubdirs createallsubdirs
 Source: "{#BuildDirectory}\plugins\sv2.mcp\*"; DestDir: "{tmp}\build\plugins\sv2.mcp"; Components: mcp; Flags: recursesubdirs createallsubdirs
 Source: "install.ps1"; DestDir: "{tmp}"
+Source: "{#BuildDirectory}\network-helper.exe"; DestDir: "{tmp}\build"; Components: network
+Source: "install-network-helper.ps1"; DestDir: "{tmp}"; Components: network
+Source: "update-network-helper.ps1"; DestDir: "{tmp}"; Components: network
 
 [Code]
 var
@@ -95,6 +99,8 @@ begin
     AddQuotes(ExpandConstant('{tmp}\install.ps1')) + ' -BuildDirectory ' +
     AddQuotes(ExpandConstant('{tmp}\build')) + ' -HostExecutable ' +
     AddQuotes(HostPage.Values[0]);
+  if WizardIsComponentSelected('network') then
+    Parameters := Parameters + ' -EnableNetworkControl';
   if not WizardIsComponentSelected('mcp') then
     Parameters := Parameters + ' -SkipBundledMcp';
   if PluginPage.Values[0] <> '' then

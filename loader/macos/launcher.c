@@ -1,5 +1,6 @@
 #include <mach-o/dyld.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,11 @@ int main(int argc,char **argv) {
         if(CFGetTypeID(rootValue)!=CFStringGetTypeID() || !CFStringGetCString((CFStringRef)rootValue,root,sizeof(root),kCFStringEncodingUTF8))return 78;
         const char *requested=getenv("OPEN_SV2_LOADER_DATA_DIR");if(requested && strcmp(requested,root)){fputs("LOADER_LAUNCHER storage-binding-mismatch\n",stderr);return 78;}
         if(setenv("OPEN_SV2_LOADER_DATA_DIR",root,1)!=0)return 70;
+        char log[PATH_MAX];
+        if(snprintf(log,sizeof(log),"%s/logs/last-launch.log",root)<(int)sizeof(log)) {
+            int descriptor=open(log,O_WRONLY|O_CREAT|O_APPEND,0600);
+            if(descriptor>=0){dup2(descriptor,STDERR_FILENO);close(descriptor);}
+        }
         CFTypeRef mode=CFBundleGetValueForInfoDictionaryKey(bundle,CFSTR("OpenSV2HostDataNamespace"));
         if(mode && CFGetTypeID(mode)==CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)mode)) {
             char home[PATH_MAX];if(snprintf(home,sizeof(home),"%s/host-home",root)>=(int)sizeof(home))return 78;

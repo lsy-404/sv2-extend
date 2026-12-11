@@ -13,6 +13,7 @@
 #include "../packages/package_model.h"
 #include "../packages/package_runtime.h"
 #include "package_network.h"
+#include "script_http.h"
 #include "../packages/package_crypto.h"
 #include "../../sdk/include/loader_api.h"
 #include "../../sdk/include/extend_platform.h"
@@ -102,6 +103,7 @@ json capability_snapshot(){json methods=json::array(),tools=json::array();for(au
 json script_call(const std::string &method,const json &args,bool javascript){
  if(!on_main())return editor_lua::Service::fail("MAIN_THREAD_REQUIRED");if(!args.is_object())return editor_lua::Service::fail("INVALID_ARGUMENT");
  if(const char *denied=script_settings::denial(javascript?js_runtime:lua_runtime,method,args))return editor_lua::Service::fail(denied);
+ if(managed && script_http::polling_method(method))return script_http::call(method,args);
  if(method=="runtime.info")return editor_lua::Service::success({{"pid",GetCurrentProcessId()},{"mainThread",true},{"apiVersion",1},{"transport","in-process-call"},{"usesEnvironmentState",false},{"usesFilesOrPipes",false},{"javascriptNativeAvailable",javascript_gate::ready()}});
  if(method=="runtime.capabilities")return editor_lua::Service::success(capability_snapshot());
  if(method.rfind("voice.",0)==0&&native_voice)return native_voice->call(method,args);
@@ -134,7 +136,7 @@ void namespace_receipt(){
  std::ofstream output(root/L"outputs"/L"windows-namespace.json",std::ios::binary|std::ios::trunc);if(!output)return;output<<json{{"mode","shell-entry-detours"},{"hostPid",GetCurrentProcessId()},{"redirectedQueries",data_namespace::redirected.load()},{"otherQueries",data_namespace::other.load()},{"lastOtherCSIDL",data_namespace::last_csidl.load()},{"lastOtherKnownId",data_namespace::last_known.load()}}.dump(2);output.close();if(output)previous=count;
 }
 void editor_receipt(){if(!managed)return;static unsigned attempts=0;static ULONGLONG attempted_at=0;auto now=GetTickCount64();auto state=editor_autostart::status();if(editor_start_result==LOADER_OK&&!state.scan_seen&&editor_autostart::root_ready()&&attempts<20&&now-attempted_at>=500){attempted_at=now;attempts++;editor_autostart::request_initial_scan();state=editor_autostart::status();}json value{{"hostPid",GetCurrentProcessId()},{"getenvGateResult",editor_gate_result},{"autostartResult",editor_start_result},{"installed",state.installed},{"scanSeen",state.scan_seen},{"runRequested",state.run_requested},{"scanAttempts",attempts},{"initialScanReason",state.initial_scan_reason},{"editorReady",editor_online()}};static std::string previous;auto body=value.dump(2);if(body==previous)return;std::ofstream output(root/L"outputs"/L"windows-editor.json",std::ios::binary|std::ios::trunc);if(!output)return;output<<body;output.close();if(output)previous=body;}
-LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM w,LPARAM l){if(message==windows_host_navigation::message)return windows_host_navigation::receive(l);if(message==WM_APP+4){network_tick();return 0;}if(message==WM_APP+2){native_panel::drain();return 0;}if(message==WM_APP+1){dispatch_request((Request*)l);return 0;}if(message==WM_APP+5){std::unique_ptr<std::function<void()>> task(reinterpret_cast<std::function<void()>*>(l));(*task)();return 0;}if(message==WM_TIMER){network_tick();native_panel::drain();if(native_voice)native_voice->tick();if(native_export)native_export->tick();if(editor_service)editor_service->tick();std::vector<Request*> expired;{std::lock_guard<std::mutex> guard(requests_mutex);for(auto &r:requests)if(!r->delivered&&GetTickCount64()>=r->deadline)expired.push_back(r.get());}for(auto r:expired)error(r,"TIMEOUT");category_tick();namespace_receipt();editor_receipt();return 0;}return DefWindowProcW(window,message,w,l);}
+LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM w,LPARAM l){if(message==windows_host_navigation::message)return windows_host_navigation::receive(l);if(message==WM_APP+4){network_tick();return 0;}if(message==WM_APP+2){native_panel::drain();return 0;}if(message==WM_APP+1){dispatch_request((Request*)l);return 0;}if(message==WM_APP+5){std::unique_ptr<std::function<void()>> task(reinterpret_cast<std::function<void()>*>(l));(*task)();return 0;}if(message==WM_TIMER){script_http::expire();network_tick();native_panel::drain();if(native_voice)native_voice->tick();if(native_export)native_export->tick();if(editor_service)editor_service->tick();std::vector<Request*> expired;{std::lock_guard<std::mutex> guard(requests_mutex);for(auto &r:requests)if(!r->delivered&&GetTickCount64()>=r->deadline)expired.push_back(r.get());}for(auto r:expired)error(r,"TIMEOUT");category_tick();namespace_receipt();editor_receipt();return 0;}return DefWindowProcW(window,message,w,l);}
 void network_tick(){
  if(managed&&!network_initialization_attempted&&editor_autostart::root_ready()){
   network_initialization_attempted=true;
@@ -169,7 +171,7 @@ int network_state(loader_network_state_v1 *state){
  *state={LOADER_ABI_V1,sizeof *state,policy.generation,intercepted,unverified,policy.requested_blocked?1u:0u,connections+windows_webview_transport::state().active,drained?1u:0u,verified?1u:0u};return LOADER_OK;
 }
 int verify(uint64_t generation,loader_network_state_v1 *state){int result=network_state(state);if(result)return result;if(generation!=state->generation)return LOADER_ERR_STALE_GENERATION;return state->whole_host_verified?LOADER_OK:LOADER_ERR_NETWORK_UNVERIFIED;}
-int block(int value){if(!on_main()||(value!=0&&value!=1))return LOADER_ERR_INVALID;network_tick();if(!network_controller)return LOADER_ERR_PROFILE_BUSY;if(!network_controller->request(value!=0))return LOADER_ERR_PROFILE_BUSY;if(value){windows_webview_gate::setblocked(true);windows_child_gate::setblocked(true);auto transport=windows_webview_transport::state();if(!transport.pending&&!transport.active)windows_socket_gate::setblocked(true);}return LOADER_OK;}
+int block(int value){if(!on_main()||(value!=0&&value!=1))return LOADER_ERR_INVALID;if(!value&&startup_network&&startup_network->manual_guard()!=0)return LOADER_ERR_POLICY_INVALID;network_tick();if(!network_controller)return LOADER_ERR_PROFILE_BUSY;if(!network_controller->request(value!=0))return LOADER_ERR_PROFILE_BUSY;if(value){windows_webview_gate::setblocked(true);windows_child_gate::setblocked(true);auto transport=windows_webview_transport::state();if(!transport.pending&&!transport.active)windows_socket_gate::setblocked(true);}return LOADER_OK;}
 int blocked(){return (network_controller?network_controller->state():bootstrap_network_state).requested_blocked?1:0;}
 int http(const char*,loader_http_completion done,void *context){if(done)done(0,LOADER_ERR_NOT_SUPPORTED,nullptr,0,context);return LOADER_ERR_NOT_SUPPORTED;}
 int storage(const char*,const uint8_t*,size_t){return LOADER_ERR_NOT_SUPPORTED;}
@@ -253,7 +255,7 @@ void execute(Package &package,const package_model::Call &call,const json &argume
  if(call.method=="http.request"||call.method=="update.fetch"){
   // update.fetch is a GET/POST pinned to the package's own declared update endpoint; the package verifies and applies the result itself.
   if(call.method=="update.fetch"){if(package.manifest.update_url.empty()){fail({{"code","NO_UPDATE_URL"},{"package",package.manifest.id}});return;}merged["url"]=package.manifest.update_url;}
-  package_network::request(merged,[complete,context](const json &response){auto body=std::make_shared<std::string>(response.dump(-1,' ',false,json::error_handler_t::replace));if(!post_main([complete,context,body]{complete(body->data(),body->size(),context);})){static const char lost[]="{\"ok\":false,\"error\":{\"code\":\"DISPATCH_UNAVAILABLE\"}}";complete(lost,sizeof lost-1,context);}});return;
+  package_network::request(merged,[complete,context](const json &response){auto body=std::make_shared<std::string>(response.dump(-1,' ',false,json::error_handler_t::replace));if(!post_main([complete,context,body]{complete(body->data(),body->size(),context);})){static const char lost[]="{\"ok\":false,\"error\":{\"code\":\"DISPATCH_UNAVAILABLE\"}}";complete(lost,sizeof lost-1,context);}}, [](bool local) { return !managed || native_panel::network.allowed(local); });return;
  }
  if(call.method=="server.listen"){finish(listen_call(package,merged));return;}
  if(call.method=="server.close"){package.server.reset();finish({{"ok",true},{"result",json::object()}});return;}
@@ -494,6 +496,12 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
  api.get_host_network_policy=network_policy;api.register_host_navigation_handler=windows_host_navigation::add;api.unregister_host_navigation_handler=windows_host_navigation::remove;if(managed)api.capabilities|=LOADER_CAP_NETWORK_POLICY_SWITCH|LOADER_CAP_STARTUP_NETWORK_GUARD|LOADER_CAP_HOST_NAVIGATION;
  if(managed){editor_service=std::make_unique<editor_lua::Service>(&api);editor_gate_result=editor_gate::install(editor_service.get());if(editor_gate_result==LOADER_OK){auto entry=root/L"host-data"/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"scripts"/L"opensv2-loader-runtime.lua";editor_start_result=editor_autostart::install(editor_service.get(),entry.c_str());}}
  native_panel::set_categories_changed(category_sync);native_panel::set_open_category(native_category_registry::open_category);native_category_registry::set_scripts_callbacks(native_panel::scripts_update,native_panel::scripts_remove);
+ if (managed) {
+  api.capabilities |= LOADER_CAP_EXTENSION_HTTP_POLICY;
+  native_panel::network.install(&api, [] { return startup_network->manual_guard(); });
+  if (script_http::install(register_provider, [](bool local) { return native_panel::network.allowed(local); }) != LOADER_OK)
+   log_message("script-http-unavailable");
+ }
  script_service=std::make_unique<script_runtime::Service>(&api);editor_gate::set_router(script_call);
  native_export=std::make_unique<export_service::Service>();native_export->available=managed&&editor_gate_result==LOADER_OK&&export_native::install(main_thread);
  native_voice=std::make_unique<voice_service::Service>(main_thread);if(managed)native_voice->installed=voice_adapter::install(main_thread)==0;

@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <filesystem>
@@ -18,9 +19,10 @@ static bool contains_path(const fs::path &parent,const fs::path &child){auto p=p
 static std::wstring quoted(const std::wstring &s){std::wstring result=L"\"";unsigned slashes=0;for(wchar_t c:s){if(c==L'\\'){slashes++;continue;}if(c==L'\"')result.append(slashes*2+1,L'\\');else result.append(slashes,L'\\');slashes=0;result+=c;}result.append(slashes*2,L'\\');return result+L'\"';}
 static bool full_trust(){Handle token;if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.h))return false;DWORD app=0,size=0;return GetTokenInformation(token.h,TokenIsAppContainer,&app,sizeof app,&size)&&size==sizeof app&&!app;}
 static bool pe64(const fs::path &path){Handle file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};if(file.h==INVALID_HANDLE_VALUE)return false;Handle map{CreateFileMappingW(file.h,nullptr,PAGE_READONLY,0,0,nullptr)};if(!map.h)return false;auto base=(const BYTE*)MapViewOfFile(map.h,FILE_MAP_READ,0,0,0);if(!base)return false;LARGE_INTEGER size{};GetFileSizeEx(file.h,&size);bool valid=false;if(size.QuadPart>0&&uint64_t(size.QuadPart)>sizeof(IMAGE_DOS_HEADER)){auto dos=(const IMAGE_DOS_HEADER*)base;if(dos->e_magic==IMAGE_DOS_SIGNATURE&&dos->e_lfanew>0&&uint64_t(dos->e_lfanew)+sizeof(IMAGE_NT_HEADERS64)<=uint64_t(size.QuadPart)){auto nt=(const IMAGE_NT_HEADERS64*)(base+dos->e_lfanew);valid=nt->Signature==IMAGE_NT_SIGNATURE&&nt->FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64&&nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR64_MAGIC;}}UnmapViewOfFile(base);return valid;}
-int wmain(int argc,wchar_t **argv){
+static int launch(int argc,wchar_t **argv){
  bool fixture=argc>=4&&std::wstring(argv[1])==L"--fixture";
- bool official=argc>=4&&(std::wstring(argv[1])==L"--host"||std::wstring(argv[1])==L"--host-clean");
+ bool prepare=(argc==4||argc==6)&&std::wstring(argv[1])==L"--prepare-host";
+ bool official=prepare||(argc>=4&&(std::wstring(argv[1])==L"--host"||std::wstring(argv[1])==L"--host-clean"));
  bool clean=argc>=4&&(std::wstring(argv[1])==L"--host-clean"||std::wstring(argv[1])==L"--managed-clean-fixture");
  bool managed=official||clean||(argc>=4&&std::wstring(argv[1])==L"--managed-fixture");
  if(managed&&!full_trust())return 77;
@@ -32,12 +34,17 @@ int wmain(int argc,wchar_t **argv){
  auto filename=host.filename().wstring();for(auto &c:filename)c=towlower(c);if(fixture&&(filename.find(L"synthv")!=std::wstring::npos||filename.find(L"synthesizer")!=std::wstring::npos))return 78;
  if(official&&filename!=L"synthv-studio.exe")return 78;
  managed_host::State host_state;
- if(managed){auto relative=profile.lexically_relative(host.parent_path());if(!relative.empty()&&*relative.begin()!=L"..")return 78;host_state.prepare(host,profile,core,official,clean);if(official&&!clean)transient_layout::retire(host_state.data/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"settings"/L"settings.xml",profile);host=host_state.host;}
+ if(managed){auto relative=profile.lexically_relative(host.parent_path());if(!relative.empty()&&*relative.begin()!=L"..")return 78;host_state.prepare(host,profile,core,official,clean);if(official&&!clean&&!prepare)transient_layout::retire(host_state.data/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"settings"/L"settings.xml",profile);host=host_state.host;}
  if(!pe64(host)||!pe64(core)||core.wstring().size()>16000)return 65;
  windows_network::State startup_network_state;
  if(managed){
   if(!plugin_storage::install(profile))return 79;startup_policy::Service policy(GetCurrentThreadId());loader_startup_network_state_v1 state{LOADER_ABI_V1,sizeof state,0,0,0,0,0};
   if(policy.state(&state)!=LOADER_OK)return 79;
+  if(prepare){
+   if(argc==4)return 0;
+   auto owner=fs::path(argv[4]).u8string(),guard=fs::path(argv[5]).u8string();
+   return policy.set(owner.c_str(),guard.c_str(),1)==LOADER_OK?0:79;
+  }
   windows_network::Controller network(host.wstring());
   bool needs_change=state.requested_blocked!=0;
   if(!needs_change&&!network.adopt(false))needs_change=network.adopt(true);
@@ -81,4 +88,8 @@ int wmain(int argc,wchar_t **argv){
  // published before the final ret, so freeing it here would race execution.
  return fail(74);
  }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 75;}
+}
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+ int argc=0;wchar_t **argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 64;
+ int result=launch(argc,argv);LocalFree(argv);return result;
 }

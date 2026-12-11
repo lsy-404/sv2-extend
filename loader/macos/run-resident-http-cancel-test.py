@@ -1,6 +1,6 @@
 from pathlib import Path
 import http.server,threading,subprocess,time,json
-root=Path(__file__).resolve().parent;base=root.parents[3];scratch=base/'work/http-cancel';scratch.mkdir(parents=True,exist_ok=True);subprocess.run(['xcrun','clang','-fobjc-arc','-Wall','-Wextra','-Werror','-I',str(root),str(root/'resident_http_cancel_test.m'),str(root/'http_capability.m'),str(root/'resident_http.m'),'-framework','Foundation','-lcurl','-o',str(scratch/'driver')],check=True)
+root=Path(__file__).resolve().parent;base=root.parents[3];scratch=base/'work/http-cancel';scratch.mkdir(parents=True,exist_ok=True);subprocess.run(['xcrun','clang','-fobjc-arc','-Wall','-Wextra','-Werror','-I',str(root),str(root/'resident_http_cancel_test.m'),str(root/'http_capability.m'),str(root/'http_access.m'),str(root/'resident_http.m'),'-framework','Foundation','-lcurl','-o',str(scratch/'driver')],check=True)
 disconnected=threading.Event()
 class H(http.server.BaseHTTPRequestHandler):
  def log_message(self,*args):pass

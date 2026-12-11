@@ -1,3 +1,4 @@
+#include "managed_application.h"
 // Guard native bindings to the supported host profile.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -223,7 +224,7 @@ static bool retireTransientLayout(){
  if(![[NSData dataWithContentsOfFile:file] isEqual:before]||![after writeToFile:file options:NSDataWritingAtomic error:NULL])return false;chmod(file.fileSystemRepresentation,info.st_mode&0777);fprintf(stderr,"EXTEND_CATEGORY retired-transient-layouts=%lu\n",(unsigned long)nodes.count);return true;
 }
 static bool profile(){
- char path[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),path,sizeof path);if(!strstr(path,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original"))return false;
+ if(!loader_managed_application(NO))return false;
  const mach_header_64 *h=nullptr;unsigned image=0;for(unsigned i=0;i<_dyld_image_count();i++){auto candidate=(const mach_header_64*)_dyld_get_image_header(i);if(candidate->filetype==MH_EXECUTE){h=candidate;image=i;break;}}if(!h)return false;
  const uint8_t uuid[]={0xac,0xfe,0xfc,0x17,0x25,0xc2,0x34,0xd5,0xb2,0x8a,0xe8,0xbf,0x6f,0xfb,0x32,0xb4};bool match=false;auto command=(const load_command*)(h+1);for(unsigned i=0;i<h->ncmds;i++){if(command->cmd==LC_UUID)match=!memcmp(((const uuid_command*)command)->uuid,uuid,16);command=(const load_command*)((char*)command+command->cmdsize);}if(!match)return false;slide=_dyld_get_image_vmaddr_slide(image);
  struct Check{uintptr_t address;size_t length;const char *hash;};

@@ -13,6 +13,7 @@
 #define LOADER_CAP_SCOPED_STORAGE (1ull << 9)
 #define LOADER_CAP_NETWORK_POLICY_SWITCH (1ull << 10)
 #define LOADER_CAP_HOST_NAVIGATION (1ull << 11)
+#define LOADER_CAP_EXTENSION_HTTP_POLICY (1ull << 12)
 /* URL is borrowed for the callback; return 0 to pass, 1 to handle, or a negative value to reject. */
 typedef int (*loader_host_navigation_handler)(const char *url,void *context);
 /* Body is borrowed for this callback only; callback may run off the main thread. */

@@ -3,7 +3,7 @@ source=pathlib.Path(__file__).resolve().parent
 scratch=source.parents[3]/'work/js-http-request'
 scratch.mkdir(parents=True,exist_ok=True)
 driver=scratch/'driver'
-subprocess.run(['xcrun','clang','-fobjc-arc','-Wall','-Wextra','-Werror','-I',str(source),str(source/'resident_http_test_driver.m'),str(source/'http_capability.m'),str(source/'resident_http.m'),'-framework','Foundation','-lcurl','-o',str(driver)],check=True)
+subprocess.run(['xcrun','clang','-fobjc-arc','-Wall','-Wextra','-Werror','-I',str(source),str(source/'resident_http_test_driver.m'),str(source/'http_capability.m'),str(source/'http_access.m'),str(source/'resident_http.m'),'-framework','Foundation','-lcurl','-o',str(driver)],check=True)
 seen=[]
 class H(http.server.BaseHTTPRequestHandler):
  def log_message(self,*args):pass

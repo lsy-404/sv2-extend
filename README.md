@@ -7,7 +7,7 @@ Synthesizer V Studio 2 的宿主内扩展框架，提供插件加载、实时 MC
 先安装官方 Synthesizer V Studio 2 Pro。本项目使用 2.3.0 验证宿主兼容性。基础程序和可单独安装的插件各自列在 [GitHub Releases](https://github.com/lsy-404/sv2-extend/releases) 的 Assets 中。
 
 - **macOS**：解压 `SV2-Extend-macOS-*.zip`，把 `Extend Loader.app` 移到 `~/Applications`，再从 Finder 打开。第一次启动需要准备受管副本。完成后会出现名为 **Synthesizer V Studio 2 Pro** 的窗口，在其右侧工具栏可找到 **Extend**。如果官方 SV2 放在其他位置，按住 Option 双击 Loader，选择官方 `.app` 后保存。
-- **Windows x64**：双击 `SV2-Extend-Windows-x64-*-Setup.exe`，确认官方 `synthv-studio.exe` 的位置，在组件页选择是否装 MCP。安装完成后从开始菜单打开 **Extend Loader**。升级前先退出受管 SV2。
+- **Windows x64**：双击 `SV2-Extend-Windows-x64-*-Setup.exe`，确认官方 `synthv-studio.exe` 的位置，在组件页选择 MCP 和宿主联网控制。后者需要管理员确认。安装完成后从开始菜单打开 **Extend Loader**。升级前先退出受管 SV2。
 
 macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看准备阶段的报错：
 
@@ -18,6 +18,12 @@ macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看
 宿主启动后的日志在所选 Loader 数据目录下的 `logs/last-launch.log`。如果 macOS 显示了开发者身份验证提示，请先核对下载来源和 SHA256。发布的 macOS 应用使用临时签名，尚未经过 Apple 公证。若确认来源可信，可在「系统设置 → 隐私与安全性」对该应用选择「仍要打开」。
 
 Windows 独立插件 ZIP 解压后，在安装器的可选插件页选择包里的 `plugin.json`。下载的 MCP 包可以在组件页选择 **Extend Loader only** 后单独导入。Lua Extend 和 JavaScript Extend 由 Loader 提供，随基础程序安装。[插件管理说明](docs/PLUGIN-MANAGER.md)
+
+## 联网控制
+
+打开右侧 **Extend** 面板，可单独设置宿主联网、本机 HTTP 和外部 HTTP。手动阻止宿主联网会保留到下次启动。解除手动断网时，其他插件的离线保护仍然生效。脚本、扩展包和 Remote Render 在发起新请求时读取扩展权限。本地 MCP 可以在宿主离线时继续编辑。
+
+从 Finder 或开始菜单正常启动后，受管窗口使用原版宿主名称和图标。启动器完成准备后退出。受管数据目录和官方安装保持分离。
 
 ## 功能
 

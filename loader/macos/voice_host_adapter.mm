@@ -1,3 +1,4 @@
+#include "managed_application.h"
 // Supported-build voice identity adapter. The original scripting getter and
 // return ownership are preserved. Snapshot values only during a live call;
 // never retain a model pointer or write the object's layout.
@@ -93,8 +94,7 @@ extern "C" __attribute__((visibility("hidden"))) void loader_voice_observe_after
 extern "C" int loader_voice_host_install(void) {
     if(!pthread_main_np())return -1;
     if(original)return 0;
-    char path[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(getpid(),path,sizeof path);
-    if(!strstr(path,"/SV2 Extended.app/Contents/MacOS/synthv-studio-original") && !strstr(path,"/SV2 Loader Probe.app/Contents/MacOS/synthv-studio-original"))return -1;
+    if(!loader_managed_application(YES))return -1;
     int status=-1;
     do {
         const struct mach_header_64 *header=nullptr;uint32_t image=0;

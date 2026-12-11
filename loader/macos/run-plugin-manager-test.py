@@ -2,7 +2,7 @@ from pathlib import Path
 import os, subprocess, tempfile, json, zipfile, io, stat, hashlib, http.server, threading
 source=Path(__file__).resolve().parent;base=source.parents[3];work=base/'work/plugin-manager';work.mkdir(exist_ok=True)
 binary=work/'driver'
-subprocess.run(['xcrun','clang','-DLOADER_PLUGIN_MANAGER_TESTING','-fobjc-arc','-Wall','-Wextra','-Werror',*[str(source/x) for x in ['plugin_manager_test_driver.m','plugin_manager.m','startup_policy.m','resident_http.m','socket_gate.c']],'-framework','Foundation','-larchive','-lcurl','-o',str(binary)],check=True)
+subprocess.run(['xcrun','clang','-DLOADER_PLUGIN_MANAGER_TESTING','-fobjc-arc','-Wall','-Wextra','-Werror',*[str(source/x) for x in ['plugin_manager_test_driver.m','plugin_manager.m','startup_policy.m','http_access.m','resident_http.m','socket_gate.c']],'-framework','Foundation','-larchive','-lcurl','-o',str(binary)],check=True)
 fixture=work/'fixture.dylib';subprocess.run(['xcrun','clang','-dynamiclib','-Wall','-Wextra','-Werror',str(source/'plugin.c'),'-o',str(fixture)],check=True)
 checks={};responses={}
 class Handler(http.server.BaseHTTPRequestHandler):
