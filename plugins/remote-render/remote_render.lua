@@ -115,6 +115,11 @@ function M.run(embedded)
 
   -- Each vocal track is mirrored by one instrumental track whose file is the mix of its rendered phrases.
   local sequence = 0
+  local prefix = 'mix_'
+  if attachable then
+    local id = SV:create('NoteGroup'):getUUID()
+    prefix = 'live_' .. id:gsub('-', ''):sub(1, 16) .. '_'
+  end
 
   local function cacheDirectory()
     local file = SV:getProject():getFileName() or ''
@@ -213,9 +218,10 @@ function M.run(embedded)
     end
     mix.busy = true
     sequence = sequence + 1
-    local output = cacheDirectory() .. '/' .. trackId .. '-' .. os.time() .. '-' .. sequence .. '.wav'
+    local stem = prefix .. trackId
+    local output = cacheDirectory() .. '/' .. stem .. '-' .. os.time() .. '-' .. sequence .. '.wav'
     local signature = core.signature(tracks[trackId].segments)
-    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = attachable and trackId or nil, keep = mix.file}, guard(function(composed, e)
+    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = attachable and stem or nil, keep = mix.file}, guard(function(composed, e)
       mix.busy = false
       if not active() then return end
       if not tracks[trackId] or core.signature(tracks[trackId].segments) ~= signature then mix.dirty = true; return end
@@ -258,7 +264,7 @@ function M.run(embedded)
       local text = result and ('工程副本  ' .. result.path) or ('另存失败  ' .. tostring(failure and failure.code))
       if failure and failure.code == 'SAVE_CURRENT_PROJECT' then text = '音符或速度与已保存的工程不同，请保存后重试。' end
       Extend.request('remote.status', {mix = true, text = text})
-      if config.scriptSetup then SV:showMessageBoxAsync('Remote Render', text) end
+      if config.exportSerial == nil then SV:showMessageBoxAsync('Remote Render', text) end
     end))
   end
 
@@ -452,7 +458,7 @@ function M.run(embedded)
     end
     statusText = string.format('%s，%d 条轨，%d/%d 个乐句已下载，%d 个失败', voice.id, trackCount, placedCount, segmentCount, failures)
     local changed = core.changedTracks(forceFull and {} or declared, segmentsById)
-    if fileOutput and config.scriptSetup and #changed > 0 then pendingExport = true end
+    if fileOutput and config.exportSerial == nil and #changed > 0 then pendingExport = true end
     local function step(i)
       if i > #changed then schedule(false); return end
       declare(changed[i], function(e)
