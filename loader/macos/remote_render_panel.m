@@ -14,7 +14,7 @@ static NSArray<NSDictionary*> *voices;
 static NSDictionary *serverInfo;
 static NSString *connection=@"未连接",*syncStatus;
 static NSTimeInterval heartbeat;
-static uintptr_t fetchGeneration;
+static uintptr_t fetchGeneration,stopSerial;
 
 static NSDictionary *failure(NSString *code){return @{@"ok":@NO,@"error":@{@"code":code}};}
 static NSString *encode(id value){NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];}
@@ -30,8 +30,9 @@ static NSDictionary *sidebar(void){
  NSMutableArray *rows=[NSMutableArray arrayWithObject:@{@"type":@"label",@"text":[@"服务端：" stringByAppendingString:connection]}];
  for(NSDictionary *v in voices)[rows addObject:@{@"type":@"label",@"text":[NSString stringWithFormat:@"%@ · %@ · %@",v[@"name"],v[@"id"],v[@"language"]]}];
  [rows addObject:@{@"type":@"label",@"text":running()?[@"同步中：" stringByAppendingString:syncStatus?:@"已启动"]:@"同步未运行"}];
- [rows addObject:@{@"type":@"button",@"id":@"refresh",@"text":@"刷新声库"}];
- if(!running())[rows addObject:@{@"type":@"button",@"id":@"start",@"text":@"开始同步"}];
+ if(!running())[rows addObject:@{@"type":@"button",@"id":@"refresh",@"text":@"刷新声库"}];
+ if(running())[rows addObject:@{@"type":@"button",@"id":@"stop",@"text":@"停止同步"}];
+ else [rows addObject:@{@"type":@"button",@"id":@"start",@"text":@"开始同步"}];
  return @{@"title":@"Remote Render",@"rows":rows};
 }
 static void publish(void){loader_update_plugin_ui(kIdentifier,encode(@{@"status":running()?@"同步中":connection,@"sidebar":sidebar(),@"settings":fields()}).UTF8String,(void*)kIdentifier);}
@@ -56,9 +57,12 @@ static void received(int32_t status,int32_t error,const uint8_t *body,size_t len
  });
 }
 static void refresh(void){
+ voices=nil;serverInfo=nil;
  uintptr_t ticket=++fetchGeneration;NSString *url=[server() stringByAppendingString:@"/v1/info"];
  NSURLComponents *parts=[NSURLComponents componentsWithString:url];
  if(!parts || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user || parts.password){voices=nil;serverInfo=nil;connection=@"地址无效";publish();return;}
+ NSString *host=parts.host.lowercaseString;
+ if(token().length && ![parts.scheme.lowercaseString isEqual:@"https"] && ![@[@"localhost",@"127.0.0.1",@"::1",@"[::1]"] containsObject:host]){connection=@"外部令牌连接需要 HTTPS";publish();return;}
  if(!loader_extension_http_allowed(parts.host)){voices=nil;serverInfo=nil;connection=@"Extend 已禁止此网络请求";publish();return;}
  connection=@"连接中";publish();
  NSDictionary *headers=token().length?@{@"Authorization":[@"Bearer " stringByAppendingString:token()]}:nil;
@@ -69,9 +73,10 @@ static void event(const char *json,void *owner){
  if(![value isKindOfClass:NSDictionary.class])return;
  if([value[@"kind"] isEqual:@"settings"]){
   NSDictionary *next=value[@"settings"];BOOL endpoint=![next[@"server"] isEqual:settings[@"server"]] || ![next[@"token"] isEqual:settings[@"token"]];
-  settings=[next copy];if(endpoint)refresh();
+  settings=[next copy];if(endpoint){++stopSerial;refresh();}
  }else if([value[@"kind"] isEqual:@"action"]){
-  if([value[@"action"] isEqual:@"refresh"])refresh();
+  if([value[@"action"] isEqual:@"refresh"] && !running())refresh();
+  else if([value[@"action"] isEqual:@"stop"] && running()){++stopSerial;}
   else if([value[@"action"] isEqual:@"start"] && !running()){
    if(loader_script_menu_invoke(@"Remote Render")!=0){syncStatus=nil;connection=@"找不到 Remote Render 脚本";publish();}
   }
@@ -92,6 +97,11 @@ NSDictionary *loader_remote_render_call(NSString *method,NSDictionary *arguments
   NSDictionary *voice=nil;for(NSDictionary *v in voices)if([v[@"id"] isEqual:settings[@"voice"]])voice=v;
   if(!voice)voice=voices.firstObject;
   NSMutableDictionary *result=[@{@"server":server(),@"token":token(),@"voices":voices?:@[]} mutableCopy];
+  result[@"stopSerial"]=@(stopSerial);
+  result[@"running"]=@(running());
+#if !defined(__arm64__)
+  result[@"scriptSetup"]=@YES;
+#endif
   if(voice)result[@"voice"]=voice;
   if(serverInfo)result[@"info"]=serverInfo;
   return @{@"ok":@YES,@"result":result};
@@ -99,8 +109,14 @@ NSDictionary *loader_remote_render_call(NSString *method,NSDictionary *arguments
  if([method isEqual:@"remote.status"]){
   NSString *text=arguments[@"text"];id stopped=arguments[@"stopped"];
   if((text && (![text isKindOfClass:NSString.class] || text.length>256)) || (stopped && ![stopped isKindOfClass:NSNumber.class]))return failure(@"INVALID_ARGUMENT");
-  if([stopped boolValue]){heartbeat=0;syncStatus=nil;}else{heartbeat=NSProcessInfo.processInfo.systemUptime;if(text)syncStatus=[text copy];}
-  publish();
+  BOOL changed=YES;
+  if([stopped boolValue]){heartbeat=0;syncStatus=nil;}
+  else {
+   changed=!running() || (text && ![text isEqual:syncStatus]);
+   heartbeat=NSProcessInfo.processInfo.systemUptime;
+   if(text)syncStatus=[text copy];
+  }
+  if(changed)publish();
   // Restores the start button once a stopped script no longer reports.
   NSTimeInterval beat=heartbeat;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,7*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(heartbeat==beat && !running())publish();});

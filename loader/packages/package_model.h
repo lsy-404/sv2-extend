@@ -12,7 +12,7 @@
 
 namespace package_model {
 using json=nlohmann::json;
-constexpr const char *loader_version="0.11.0";
+constexpr const char *loader_version="0.12.0";
 
 struct Version{std::array<unsigned long long,3> parts{};bool operator<(const Version &other)const{return parts<other.parts;}bool operator==(const Version &other)const{return parts==other.parts;}};
 inline bool parse_version(const std::string &text,Version &out){

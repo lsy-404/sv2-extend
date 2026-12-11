@@ -8,18 +8,73 @@ local function log(...)
 end
 
 -- Entry scripts set package.path to the Lua Extend module directory before calling run().
-function M.run()
+function M.run(embedded)
   local Extend, json, core = require('sv2_extend'), require('sv2_extend_json'), require('remote_render_core')
-  local config = Extend.request('remote.config', {})
-  if not config then
-    SV:showMessageBox('Remote Render', 'This Loader does not provide the Remote Render panel.')
-    SV:finish(); return
+  local config, configError = Extend.request('remote.config', {})
+  if not embedded and config and config.running then
+    SV:showMessageBox('Remote Render', '同步已在运行。')
+    SV:finish()
+    return
   end
-  if not config.voice then
-    SV:showMessageBox('Remote Render', 'Connect to a server and choose a voice in the Remote Render panel first.')
-    SV:finish(); return
+  local stopped, requests = false, {}
+  local function finish(message)
+    if stopped then return end
+    stopped = true
+    for handle in pairs(requests) do handle.cancel() end
+    if message then Extend.request('remote.status', {text = message}) end
+    Extend.request('remote.status', {stopped = true})
+    if message and not embedded then SV:showMessageBox('Remote Render', message) end
+    if not embedded then SV:finish() end
+  end
+  if not config then return finish(configError and configError.code == 'EXTENSION_DISABLED' and '请先启用 Lua Extend。' or '无法连接到 Extend Loader。') end
+  local projectPath = SV:getProject():getFileName() or ''
+  local attachable = Extend.audio.attachable()
+  local fileOutput = not attachable
+  if fileOutput and not projectPath:lower():match('%.svp$') then
+    return finish('请先保存 SVP 工程，再开始同步。')
+  end
+  if config.scriptSetup then
+    local server = SV:showInputBox('Remote Render', '服务端地址', config.server)
+    if not server or server == '' then return finish() end
+    config.server = server:gsub('/+$', '')
+    local host = config.server:match('^https?://([^/]+)')
+    if not host or host:find('@') or config.server:find('[%s?#]') then return finish('服务端地址无效。') end
+    config.token = ''
+    local localHost = host:lower():gsub(':%d+$', '')
+    if config.server:match('^https://') or localHost == 'localhost' or localHost == '127.0.0.1' or localHost == '[::1]' then
+      config.token = SV:showInputBox('Remote Render', '访问令牌（可选，仅本次使用）', '') or ''
+    end
+  elseif not config.voice then
+    return finish('请先连接渲染服务并选择声库。')
   end
   local base, token = config.server, config.token
+  local exportSerial, pendingExport = config.exportSerial, fileOutput
+  local exporting, statusText = false, '正在连接渲染服务…'
+  local function active()
+    if stopped then return false end
+    local latest = config.scriptSetup and config or Extend.request('remote.config', {})
+    if not latest or latest.stopSerial ~= config.stopSerial or latest.server ~= base or latest.token ~= token then
+      finish()
+      return false
+    end
+    if (SV:getProject():getFileName() or '') ~= projectPath then
+      finish('工程路径已更改，请重新开始同步。')
+      return false
+    end
+    return latest
+  end
+  local function guard(fn)
+    return function(...)
+      if stopped then return end
+      local ok, why = pcall(fn, ...)
+      if not ok then log('sync failed', tostring(why)); finish('同步失败，请查看脚本日志。') end
+    end
+  end
+  local function heartbeat()
+    if not active() then return end
+    Extend.request('remote.status', {text = statusText})
+    SV:setTimeout(1000, guard(heartbeat))
+  end
   local info, voice, sessionId
   local lastSeq = 0
   local declared = {}     -- trackId -> signature of the last accepted declaration
@@ -38,7 +93,15 @@ function M.run()
 
   local function request(method, path, body, callback)
     local options = {url = base .. path, method = method, headers = authHeaders(body and {['Content-Type'] = 'application/json'} or nil), body = body}
-    return Extend.http.request(options, function(response, failure)
+    if not active() then return end
+    local handle, completed
+    handle = Extend.http.request(options, guard(function(response, failure)
+      completed = true
+      if handle then requests[handle] = nil end
+      if not active() then return end
+      if failure and (failure.code == 'HTTP_ACCESS_DENIED' or failure.code == 'FEATURE_DISABLED') then
+        return finish('网络请求权限已关闭。')
+      end
       if not response then callback(nil, failure or {code = 'HTTP_FAILED'}); return end
       local ok, decoded = pcall(json.decode, response.body or 'null')
       if response.status >= 400 then
@@ -46,12 +109,11 @@ function M.run()
         callback(nil, {code = e and e.code or ('HTTP_' .. response.status), message = e and e.message, status = response.status})
       elseif not ok then callback(nil, {code = 'INVALID_RESPONSE'})
       else callback(decoded, nil) end
-    end)
+    end))
+    if not completed and handle then requests[handle] = true end
   end
 
   -- Each vocal track is mirrored by one instrumental track whose file is the mix of its rendered phrases.
-  local attachable = Extend.audio ~= nil and Extend.audio.attachable()
-  local fileOutput = config.fileOutput == true
   local sequence = 0
 
   local function cacheDirectory()
@@ -66,12 +128,12 @@ function M.run()
   end
 
   local function managedIndex(mix)
-    if not mix.managedName then return nil end
+    if not mix.groupID then return nil end
     local project = SV:getProject()
     for i = 1, project:getNumTracks() do
       local track = project:getTrack(i)
       local main = track:getGroupReference(1)
-      if track:getName() == mix.managedName and main and main:isInstrumental() then return i end
+      if main and main:isInstrumental() and track:getScriptData('remoteRenderGroup') == mix.groupID then return i end
     end
     return nil
   end
@@ -86,6 +148,7 @@ function M.run()
   end
 
   local function pumpDownloads()
+    if stopped then return end
     while activeDownloads < 3 and #downloads > 0 do
       local start = table.remove(downloads, 1)
       activeDownloads = activeDownloads + 1
@@ -94,8 +157,9 @@ function M.run()
   end
 
   local function onReady(trackId, descriptor)
+    if stopped then return end
     local track, key, a = tracks[trackId], descriptor.key, descriptor.audio
-    if not ((attachable or fileOutput) and track and key and a and a.url and track.byKey[key]) then return end
+    if not (track and key and a and a.url and track.byKey[key]) then return end
     local mix = mixFor(trackId)
     if mix.clips[key] or inflight[trackId .. key] then return end
     inflight[trackId .. key] = true
@@ -108,21 +172,24 @@ function M.run()
       SV:setTimeout(0, pumpDownloads)
     end
     local function download()
-      if origin ~= base or not tracks[trackId] or not tracks[trackId].byKey[key] then complete(); return end
+      if not active() or origin ~= base or not tracks[trackId] or not tracks[trackId].byKey[key] then complete(); return end
       local headers = url:sub(1, #base + 1) == base .. '/' and authHeaders() or nil
-      Extend.audio.fetch({url = url, headers = headers, directory = cacheDirectory(), name = key}, function(fetched, e)
+      Extend.audio.fetch({url = url, headers = headers, directory = cacheDirectory(), name = key}, guard(function(fetched, e)
         complete()
+        if not active() then return end
         if not fetched then
+          if e and (e.code == 'FEATURE_DISABLED' or e.code == 'HTTP_ACCESS_DENIED') then return finish('音频下载权限已关闭。') end
           if e and e.code == 'AUDIO_BUSY' then SV:setTimeout(500, function() onReady(trackId, descriptor) end)
-          else log('fetch failed', key, e and e.code); failed[trackId .. key] = true end
+          else log('fetch failed', key, e and e.code); declared[trackId] = nil end
           return
         end
         local current = tracks[trackId]
         if origin == base and current and current.byKey[key] then
+          failed[trackId .. key] = nil
           mix.clips[key] = {path = fetched.path, at = at}
           mix.dirty = true
         end
-      end)
+      end))
     end
     downloads[#downloads + 1] = download
     pumpDownloads()
@@ -147,23 +214,56 @@ function M.run()
     mix.busy = true
     sequence = sequence + 1
     local output = cacheDirectory() .. '/' .. trackId .. '-' .. os.time() .. '-' .. sequence .. '.wav'
-    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = trackId, keep = mix.file}, function(composed, e)
+    local signature = core.signature(tracks[trackId].segments)
+    Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = attachable and trackId or nil, keep = mix.file}, guard(function(composed, e)
       mix.busy = false
-      if not composed then log('compose failed', trackId, e and e.code); mix.dirty = true; return end
+      if not active() then return end
+      if not tracks[trackId] or core.signature(tracks[trackId].segments) ~= signature then mix.dirty = true; return end
+      if not composed then
+        if e and (e.code == 'AUDIO_BUSY' or e.code == 'OUTPUT_EXISTS') then mix.dirty = true; return end
+        return finish('无法合成音频  ' .. tostring(e and e.code))
+      end
       if fileOutput then
-        mix.file = output
-        Extend.request('remote.status', {mix = true, text = '混音文件  ' .. output})
+        mix.file, mix.signature = output, signature
         return
       end
       index = managedIndex(mix)
       local attached, ae = Extend.audio.attach({path = output, trackIndex = index or 0})
       if not attached then log('attach failed', trackId, ae and ae.code); mix.dirty = true; return end
-      if attached.created then SV:getProject():getTrack(attached.trackIndex):setName(mix.managedName) end
+      if attached.created then
+        local target = SV:getProject():getTrack(attached.trackIndex)
+        target:setScriptData('remoteRenderGroup', mix.groupID)
+        target:setName(mix.managedName)
+      end
       mix.file = output
-    end)
+    end))
+  end
+
+  local function exportProject()
+    if not pendingExport or exporting or not next(tracks) then return end
+    local items, tempo = {}, {}
+    for _, mark in ipairs(SV:getProject():getTimeAxis():getAllTempoMarks()) do
+      tempo[#tempo + 1] = {mark.position, mark.bpm}
+    end
+    for id, track in pairs(tracks) do
+      local mix = mixes[id]
+      if not mix or not mix.file or mix.busy or mix.dirty or mix.signature ~= core.signature(track.segments) then return end
+      for key in pairs(track.byKey) do if not mix.clips[key] then return end end
+      items[#items + 1] = {groupID = track.groupID, path = mix.file, notes = track.notes}
+    end
+    pendingExport, exporting = false, true
+    Extend.audio.project({project = projectPath, tracks = items, tempo = tempo}, guard(function(result, failure)
+      exporting = false
+      if not active() then return end
+      local text = result and ('工程副本  ' .. result.path) or ('另存失败  ' .. tostring(failure and failure.code))
+      if failure and failure.code == 'SAVE_CURRENT_PROJECT' then text = '音符或速度与已保存的工程不同，请保存后重试。' end
+      Extend.request('remote.status', {mix = true, text = text})
+      if config.scriptSetup then SV:showMessageBoxAsync('Remote Render', text) end
+    end))
   end
 
   local function mixLoop()
+    if not active() then return end
     for trackId, mix in pairs(mixes) do
       local waiting = false
       local current = tracks[trackId]
@@ -171,13 +271,14 @@ function M.run()
         if not mix.clips[key] and not failed[trackId .. key] then waiting = true; break end
       end
       if waiting then mix.waitingSince = mix.waitingSince or os.time() else mix.waitingSince = nil end
-      if mix.dirty and not mix.busy and (not waiting or os.time() - mix.waitingSince >= WAIT_LIMIT_S) then
+      if mix.dirty and not mix.busy and (not waiting or attachable and os.time() - mix.waitingSince >= WAIT_LIMIT_S) then
         mix.dirty = false
         local ok, why = pcall(publishMix, trackId, mix)
         if not ok then log('publish failed', trackId, tostring(why)); mix.busy = false end
       end
     end
-    SV:setTimeout(700, mixLoop)
+    exportProject()
+    SV:setTimeout(700, guard(mixLoop))
   end
 
   -- Project scan.
@@ -198,17 +299,21 @@ function M.run()
     local result = {}
     for ti = 1, project:getNumTracks() do
       local track = project:getTrack(ti)
-      local notes, readers = {}, {}
+      local notes, rows = {}, {}
       for gi = 1, track:getNumGroups() do
         local ref = track:getGroupReference(gi)
         if not ref:isInstrumental() then
-          local group, offset = ref:getTarget(), ref:getTimeOffset()
+          local group, offset, shift = ref:getTarget(), ref:getTimeOffset(), ref:getPitchOffset()
           local reader = curveReader(group, offset, axis)
           for ni = 1, group:getNumNotes() do
             local n = group:getNote(ni)
             local onset = offset + n:getOnset()
+            local pitch, lyrics, phonemes = n:getPitch() + shift, n:getLyrics() or '', n:getPhonemes() or ''
+            if fileOutput then
+              rows[#rows + 1] = string.format('%d:%d:%d:%d:%s%s', onset, n:getDuration(), pitch, #lyrics, lyrics, phonemes)
+            end
             notes[#notes + 1] = {start = axis:getSecondsFromBlick(onset), ['end'] = axis:getSecondsFromBlick(onset + n:getDuration()),
-              pitch = n:getPitch(), lyrics = n:getLyrics(), phonemes = n:getPhonemes(), reader = reader}
+              pitch = pitch, lyrics = lyrics, phonemes = phonemes, reader = reader}
           end
         end
       end
@@ -229,10 +334,15 @@ function M.run()
             return merged
           end)
         end
-        local id = 't' .. core.fnv1a(ti .. ':' .. track:getName())
+        local groupID = track:getGroupReference(1):getTarget():getUUID()
+        local id = 't' .. groupID:gsub('-', '')
         local byKey = {}
         for _, s in ipairs(segments) do byKey[s.key] = s end
-        result[id] = {index = ti, name = track:getName(), segments = segments, byKey = byKey}
+        result[id] = {groupID = groupID, name = track:getName(), segments = segments, byKey = byKey}
+        if fileOutput then
+          table.sort(rows)
+          result[id].notes = core.fnv1a(table.concat(rows, '\0') .. '\0')
+        end
       end
     end
     return result
@@ -257,7 +367,10 @@ function M.run()
       if i > #batches then done(nil); return end
       request('POST', '/v1/sessions/' .. sessionId .. '/segments', prefix .. table.concat(batches[i], ',') .. suffix, function(r, e)
         if e then done(e); return end
-        for _, rej in ipairs(r.rejected or {}) do log('rejected', rej.key, rej.code) end
+        for _, rej in ipairs(r.rejected or {}) do
+          log('rejected', rej.key, rej.code)
+          failed[trackId .. rej.key] = true
+        end
         step(i + 1)
       end)
     end
@@ -267,11 +380,11 @@ function M.run()
   local function declare(trackId, done)
     local track = tracks[trackId]
     local segments = track and track.segments or {}
-    local body = core.canonical({segments = core.declaration(segments)})
+    local body = #segments == 0 and '{"segments":[]}' or core.canonical({segments = core.declaration(segments)})
     request('PUT', '/v1/sessions/' .. sessionId .. '/tracks/' .. trackId, body, function(r, e)
       if e then done(e); return end
       if track then
-        declared[trackId] = core.signature(segments)
+        mixFor(trackId).groupID = track.groupID
         mixFor(trackId).managedName = track.name .. ' (Remote)'
         keepClips(trackId, track.byKey)
       else
@@ -279,7 +392,10 @@ function M.run()
         keepClips(trackId, nil)
       end
       handleReady(trackId, r.ready)
-      upload(trackId, r.missing or {}, done)
+      upload(trackId, r.missing or {}, function(failure)
+        if not failure and track then declared[trackId] = core.signature(segments) end
+        done(failure)
+      end)
     end)
   end
 
@@ -307,34 +423,36 @@ function M.run()
   local function tick()
     local function schedule(failed)
       scanFailures = failed and scanFailures + 1 or 0
-      SV:setTimeout(failed and retryDelay(scanFailures) or SCAN_MS, tick)
+      SV:setTimeout(failed and retryDelay(scanFailures) or SCAN_MS, guard(tick))
     end
-    local latest = Extend.request('remote.config', {})
-    if fileOutput and not (latest and latest.voice) then
-      sessionId = nil
-      schedule(false)
-      return
-    end
-    if latest and latest.voice then
-      if latest.server ~= base or latest.token ~= token then
-        base, token, sessionId, forceFull = latest.server, latest.token, nil, true
-      end
-      voice = {id = latest.voice.id, language = latest.voice.language}
-    end
+    local latest = active()
+    if not latest then return end
+    if not latest.voice then return finish('服务端连接已断开。') end
+    voice = {id = latest.voice.id, language = latest.voice.language}
     if not sessionId then
       createSession(function(e) if e then log('session failed', e.code); schedule(true) else tick() end end)
       return
     end
     local ok, current = pcall(scan)
     if not ok then log('scan failed', tostring(current)); schedule(true); return end
+    if fileOutput and latest.exportSerial ~= exportSerial then
+      exportSerial, pendingExport = latest.exportSerial, true
+    end
     tracks = current
     local segmentsById = {}
     for id, t in pairs(current) do segmentsById[id] = t.segments end
     local trackCount, segmentCount, placedCount = 0, 0, 0
     for _, t in pairs(current) do trackCount = trackCount + 1; segmentCount = segmentCount + #t.segments end
-    for _, m in pairs(mixes) do for _ in pairs(m.clips) do placedCount = placedCount + 1 end end
-    Extend.request('remote.status', {text = string.format('%s，%d 条轨，%d/%d 个乐句%s', voice.id, trackCount, placedCount, segmentCount, fileOutput and '已下载' or '已放置')})
+    local failures = 0
+    for id, track in pairs(current) do
+      for key in pairs(track.byKey) do
+        if mixes[id] and mixes[id].clips[key] then placedCount = placedCount + 1 end
+        if failed[id .. key] then failures = failures + 1 end
+      end
+    end
+    statusText = string.format('%s，%d 条轨，%d/%d 个乐句已下载，%d 个失败', voice.id, trackCount, placedCount, segmentCount, failures)
     local changed = core.changedTracks(forceFull and {} or declared, segmentsById)
+    if fileOutput and config.scriptSetup and #changed > 0 then pendingExport = true end
     local function step(i)
       if i > #changed then schedule(false); return end
       declare(changed[i], function(e)
@@ -351,9 +469,11 @@ function M.run()
 
   local eventFailures = 0
   local function poll()
+    if stopped then return end
     if not sessionId then SV:setTimeout(SCAN_MS, poll); return end
     local id = sessionId
     request('GET', '/v1/sessions/' .. id .. '/events?after=' .. lastSeq .. '&wait=' .. EVENT_WAIT, nil, function(r, e)
+      if id ~= sessionId then SV:setTimeout(0, poll); return end
       if e then
         eventFailures = eventFailures + 1
         if e.code ~= 'SESSION_NOT_FOUND' then log('events failed', e.code) end
@@ -376,15 +496,17 @@ function M.run()
     end)
   end
 
-  if not attachable and not fileOutput then
-    SV:showMessageBoxAsync('Remote Render', 'Native audio placement is unavailable in this Loader. Segments are synced but rendered audio will not be placed.')
-  end
-
+  heartbeat()
   request('GET', '/v1/info', nil, function(r, e)
-    if e then
-      SV:showMessageBox('Remote Render', 'Cannot reach the server: ' .. tostring(e.code))
-      SV:finish()
-      return
+    if e then return finish('无法连接渲染服务  ' .. tostring(e.code)) end
+    if type(r.voices) ~= 'table' or type(r.sampleRate) ~= 'number' then return finish('服务端配置无效。') end
+    if config.scriptSetup then
+      local ids = {}
+      for _, item in ipairs(r.voices) do ids[#ids + 1] = item.id end
+      if #ids == 0 then return finish('没有可用声库。') end
+      local selected = SV:showInputBox('Remote Render', '选择声库 ID\n' .. table.concat(ids, '\n'), ids[1])
+      for _, item in ipairs(r.voices) do if item.id == selected then config.voice = item end end
+      if not config.voice then return finish('没有选择有效声库。') end
     end
     info = r
     voice = {id = config.voice.id, language = config.voice.language}

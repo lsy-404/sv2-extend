@@ -32,7 +32,7 @@ Windows 独立插件 ZIP 解压后，在安装器的可选插件页选择包里�
 - Extend 面板提供插件入口和设置；macOS 还提供插件安装、更新、启停和删除。
 - MCP 提供编辑器、声库和 WAV 导出工具；工具仅在对应原生能力可用时公布。
 - Lua 和 JavaScript 使用相同的编辑器、声库和导出方法，并提供 HTTP 请求。
-- Remote Render 按乐句增量请求远程声库渲染。macOS 将结果放回音频轨，Windows 将混音另存为 WAV 并在面板显示路径。
+- [Remote Render](plugins/remote-render/README.md) 按乐句增量渲染。Apple Silicon 支持原位更新音频轨，Windows x64 和 Intel Mac 在已保存的 SVP 旁生成带混音轨的工程副本。
 
 ## 平台
 

@@ -50,6 +50,7 @@ const char *loader_script_call_json_for_runtime(const char *body,size_t length,i
             NSString *target=[method isEqual:@"call.submit"]?arguments[@"method"]:method;
             if([target isKindOfClass:NSString.class]&&[target hasPrefix:@"voice."])target=[@"voicebanks." stringByAppendingString:[target substringFromIndex:6]];
             if([target isKindOfClass:NSString.class]&&[target hasPrefix:@"export."])target=[@"exports." stringByAppendingString:[target substringFromIndex:7]];
+            if([target isEqual:@"audio.project"])target=@"audio.compose";
             if([target isKindOfClass:NSString.class]&&([target hasPrefix:@"audio.capture."]||[target isEqual:@"audio.native_status"]))target=@"audio.attach";
             if([target isKindOfClass:NSString.class]&&!allowed(identifier,target.UTF8String))return respond(@{@"ok":@NO,@"error":@{@"code":@"FEATURE_DISABLED"}});
         }

@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <vector>
+#include <string>
+#include "../render_project.h"
 extern "C" {
 #include "resident_http.h"
 }
@@ -152,6 +154,11 @@ void invoke(const char *method,const char *arguments,loader_json_completion comp
  if(![args isKindOfClass:NSDictionary.class]){reply(failure(@"INVALID_ARGUMENT"),complete,context);return;}
  if(!strcmp(method,"audio.fetch")){fetch(args,complete,context);return;}
  if(!strcmp(method,"audio.upload")){upload(args,complete,context);return;}
+ if(!strcmp(method,"audio.project")){
+  std::string raw(arguments);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{loader_render_project(raw.c_str(),complete,context);});
+  return;
+ }
  if(!strcmp(method,"audio.compose")){
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{NSDictionary *value;@try{value=compose(args);}@catch(NSException *e){(void)e;value=failure(@"COMPOSE_FAILED");}reply(value,complete,context);}});
   return;
@@ -217,7 +224,7 @@ BOOL install(){
 
 extern "C" int loader_export_hook_ready(void);
 extern "C" int loader_audio_capability_install(void){
- return loader_register_capability_provider("loader.audio",invoke,NULL,"{\"methods\":[\"audio.fetch\",\"audio.compose\",\"audio.upload\"],\"formats\":[\"wav\"],\"limits\":{\"downloadBytes\":8388608,\"requestTimeoutSeconds\":8}}");
+ return loader_register_capability_provider("loader.audio",invoke,NULL,"{\"methods\":[\"audio.fetch\",\"audio.compose\",\"audio.upload\",\"audio.project\"],\"formats\":[\"wav\"],\"limits\":{\"downloadBytes\":8388608,\"requestTimeoutSeconds\":8}}");
 }
 #if defined(__arm64__)
 extern "C" int loader_audio_host_install(void){if(!NSThread.isMainThread)return -1;if(!ready)ready=loader_export_hook_ready() && install();return ready?0:-1;}

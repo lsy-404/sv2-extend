@@ -1,6 +1,7 @@
 #pragma once
 #include "script_http.h"
 #include "render_wave.h"
+#include "../render_project.h"
 
 namespace script_audio {
 namespace fs = std::filesystem;
@@ -237,6 +238,8 @@ inline void invoke(const char *method, const char *arguments, loader_json_comple
     if (!args.is_object()) return reply(failure("INVALID_ARGUMENT"));
 
     fs::path path;
+    if (std::strcmp(method, "audio.project") == 0)
+        return dispatch([args = std::move(args)] { return loader_render_project(args); }, reply);
     if (std::strcmp(method, "audio.compose") == 0) {
         if (!wav_argument(args["output"], path) || !cache_location(path.parent_path()) ||
             !args["clips"].is_array() || args["clips"].size() > 4096) return reply(failure("INVALID_ARGUMENT"));
@@ -284,6 +287,6 @@ inline int install(script_http::RegisterProvider register_provider, const fs::pa
     cache_directory.make_preferred();
     temp_directory.make_preferred();
     return register_provider("loader.audio", invoke, nullptr,
-        R"({"methods":["audio.fetch","audio.compose","audio.upload"],"formats":["wav"],"limits":{"downloadBytes":8388608,"uploadBytes":16777216,"requestTimeoutSeconds":8}})");
+        R"({"methods":["audio.fetch","audio.compose","audio.upload","audio.project"],"formats":["wav"],"limits":{"downloadBytes":8388608,"uploadBytes":16777216,"requestTimeoutSeconds":8}})");
 }
 }

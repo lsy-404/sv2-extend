@@ -94,6 +94,7 @@ function M.exports.status(jobId, callback) return M.call('exports.status', {jobI
 function M.exports.cancel(jobId, callback) return M.call('exports.cancel', {jobId=jobId}, callback) end
 M.audio = {}
 function M.audio.fetch(options, callback) return M.call('audio.fetch', options, callback) end
+function M.audio.project(options, callback) return M.call('audio.project', options, callback) end
 function M.audio.compose(options, callback) return M.call('audio.compose', options, callback) end
 function M.audio.upload(options, callback) return M.call('audio.upload', options, callback) end
 function M.audio.attachable()

@@ -106,7 +106,7 @@ json script_call(const std::string &method,const json &args,bool javascript){
  if(!on_main())return editor_lua::Service::fail("MAIN_THREAD_REQUIRED");if(!args.is_object())return editor_lua::Service::fail("INVALID_ARGUMENT");
  if(const char *denied=script_settings::denial(javascript?js_runtime:lua_runtime,method,args))return editor_lua::Service::fail(denied);
  if(managed && script_http::polling_method(method))return script_http::call(method,args);
- if(managed && (method=="remote.config" || method=="remote.status"))return remote_render::call(method,args);
+ if(managed && method.rfind("remote.",0)==0)return remote_render::call(method,args);
  if(managed && method=="audio.native_status")return script_http::success({{"attachable",false},{"fileOutput",true}});
  if(method=="runtime.info")return editor_lua::Service::success({{"pid",GetCurrentProcessId()},{"mainThread",true},{"apiVersion",1},{"transport","in-process-call"},{"usesEnvironmentState",false},{"usesFilesOrPipes",false},{"javascriptNativeAvailable",javascript_gate::ready()}});
  if(method=="runtime.capabilities")return editor_lua::Service::success(capability_snapshot());

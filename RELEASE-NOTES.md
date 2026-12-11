@@ -1,4 +1,4 @@
-# SV2 Extend 0.11.0
+# SV2 Extend 0.12.0
 
 SV2 Extend provides an in-process plugin Loader, realtime MCP, and Lua/JavaScript extensions for Synthesizer V Studio 2.
 
@@ -11,11 +11,11 @@ SV2 Extend provides an in-process plugin Loader, realtime MCP, and Lua/JavaScrip
 
 ## Changes in this release
 
-- Use the Extend panel to remember an offline startup policy or change local and external extension HTTP permissions. Other plugins retain their own offline guards.
-- Keep the managed host’s original app name and icon when launching from Finder or the Start menu. Windows opens without a launcher console.
-- Run asynchronous Lua and JavaScript HTTP requests on Windows, with cancellation and separate access checks for loopback and remote services.
-- Connect Remote Render on Windows and export phrase mixes to WAV files. The panel shows the output path for import. Automatic audio track placement is available on macOS.
-- Choose Host network control during Windows setup to install the profile-bound network helper with administrator approval. The local MCP channel stays available offline.
+- Start and stop Remote Render in the Windows panel. On Intel Macs, choose the server and voice from the Remote Render script.
+- Save your SVP first on Windows and Intel Macs. Remote Render creates a sibling project with all completed mixes and mutes the corresponding vocals in that copy. The source project remains unchanged. Windows also has a button for saving subsequent mixes.
+- On supported Apple Silicon hosts, update managed tracks in place. Track identity survives renaming and reordering.
+- Keep the WAV directory beside the project. A saved copy requires all phrases, matching notes and a matching tempo map.
+- Windows VoiceRender workers can start automatically in an empty, unsaved project. External services using a token require HTTPS.
 
 ## Platform status
 

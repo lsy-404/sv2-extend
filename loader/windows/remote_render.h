@@ -11,7 +11,8 @@ inline std::string server = "http://127.0.0.1:8790", token, voice;
 inline std::string connection = "未连接", progress, mix;
 inline json voices = json::array();
 inline uint64_t generation = 0;
-inline bool loading = false;
+inline bool loading = false, running = false, start_pending = false, stopping = false;
+inline uint64_t export_serial = 0, stop_serial = 0;
 
 inline json panel() {
     auto choices = json::array();
@@ -23,8 +24,13 @@ inline json panel() {
         {{"key","voice"},{"title","声库"},{"type","choice"},{"choices",choices},{"default",choices.front()}}
     });
     json rows = json::array({{{"type","label"},{"text",connection}}});
-    if (!loading) rows.push_back({{"type","button"},{"id","connect"},{"text","连接并刷新声库"}});
-    if (!voices.empty()) rows.push_back({{"type","label"},{"text","选择声库后，在脚本菜单中运行 Remote Render。混音保存为 WAV 文件。"}});
+    if (!loading && !running) rows.push_back({{"type","button"},{"id","connect"},{"text","连接并刷新声库"}});
+    if (!voices.empty() && !running) rows.push_back({{"type","button"},{"id","start"},{"text","开始同步"}});
+    if (running && !stopping) {
+        rows.push_back({{"type","button"},{"id","stop"},{"text","停止同步"}});
+        if (!start_pending) rows.push_back({{"type","button"},{"id","export"},{"text","另存带混音的工程副本"}});
+    }
+    if (!voices.empty() && !loading) rows.push_back({{"type","button"},{"id","disconnect"},{"text","断开连接"}});
     if (!progress.empty()) rows.push_back({{"type","label"},{"text",progress}});
     if (!mix.empty()) rows.push_back({{"type","label"},{"text",mix}});
     return {{"status",connection},{"settings",fields},{"sidebar",{{"title","Remote Render"},{"rows",rows}}}};
@@ -91,6 +97,8 @@ inline void event(const char *body, void *) {
         if (server == endpoint && token == settings.value("token","")) return;
         ++generation;
         loading = false;
+        if (start_pending) { start_pending = false; running = false; }
+        else if (running && !stopping) { ++stop_serial; stopping = true; }
         server = std::move(endpoint);
         token = settings.value("token","");
         voices.clear();
@@ -98,20 +106,49 @@ inline void event(const char *body, void *) {
         mix.clear();
         connection = "未连接";
         refresh();
-    } else if (value.value("action","") == "connect" && !loading) connect();
+    } else {
+        const auto action = value.value("action","");
+        if (action == "connect" && !loading && !running) connect();
+        else if (action == "start" && !loading && !running && !voices.empty()) {
+            running = true; start_pending = true; stopping = false; progress = "正在启动同步…"; mix.clear(); refresh();
+        } else if (action == "stop" && running && !stopping) {
+            if (start_pending) { start_pending = false; running = false; progress = "同步已停止"; }
+            else { ++stop_serial; stopping = true; progress = "正在停止同步…"; }
+            refresh();
+        } else if (action == "export" && running && !stopping && !start_pending) {
+            ++export_serial; mix = "正在准备工程副本…"; refresh();
+        } else if (action == "disconnect" && !loading) {
+            ++generation; voices.clear(); connection = "未连接";
+            if (start_pending) { start_pending = false; running = false; }
+            else if (running && !stopping) { ++stop_serial; stopping = true; }
+            progress = running ? "正在停止同步…" : ""; mix.clear(); refresh();
+        }
+    }
 }
 
 inline json call(const std::string &method, const json &args) {
     if (method == "remote.config") {
-        json config{{"server",server},{"token",token},{"voices",voices},{"fileOutput",true}};
+        json config{{"server",server},{"token",token},{"voices",voices},{"running",running},{"exportSerial",export_serial},{"stopSerial",stop_serial}};
         for (const auto &item : voices) if (item["id"] == voice) config["voice"] = item;
         if (!config.contains("voice") && !voices.empty()) config["voice"] = voices.front();
         return script_http::success(config);
     }
+    if (method == "remote.take_start") {
+        bool start = start_pending; start_pending = false;
+        if (start) refresh();
+        return script_http::success({{"start",start}});
+    }
+    if (method == "remote.status" && args.contains("stopped") && !args["stopped"].is_boolean()) return package_network::failure("INVALID_ARGUMENT");
+    if (method == "remote.status" && args.value("stopped",false)) {
+        if (stopping || progress.empty() || progress == "正在启动同步…") progress = "同步已停止";
+        running = false; start_pending = false; stopping = false; refresh();
+        return script_http::success(json::object());
+    }
     if (method == "remote.status" && args.contains("text") && args["text"].is_string()) {
         auto text = args["text"].get<std::string>();
-        if (text.size() > 512 || (args.contains("mix") && !args["mix"].is_boolean())) return package_network::failure("INVALID_ARGUMENT");
+        if (text.size() > 8192 || (args.contains("mix") && !args["mix"].is_boolean())) return package_network::failure("INVALID_ARGUMENT");
         auto &label = args.value("mix",false) ? mix : progress;
+        if (!args.value("mix",false) && !stopping) running = true;
         if (label != text) { label = std::move(text); refresh(); }
         return script_http::success(json::object());
     }

@@ -12,15 +12,23 @@ local function log(...)
   pcall(function() SV:print('[' .. NAME .. ']', table.unpack(args, 1, args.n)) end)
 end
 
-function M.run()
+function M.run(embedded)
   local Extend, json = require('sv2_extend'), require('sv2_extend_json')
   local hub, token = os.getenv('OPEN_SV2_VOICERENDER_HUB'), os.getenv('OPEN_SV2_VOICERENDER_TOKEN')
   local workDir = (os.getenv('TEMP') or os.getenv('TMPDIR') or '/tmp'):gsub('\\', '/'):gsub('/+$', '')
   if not (hub and token) then
     SV:showMessageBox(NAME, 'VoiceRender is started by the Remote Render wake agent.')
-    SV:finish(); return
+    if not embedded then SV:finish() end
+    return
   end
   hub = hub:gsub('/+$', '')
+  local host = hub:match('^http://([^/]+)')
+  if host then host = host:lower():gsub(':%d+$', '') end
+  if not hub:match('^https://') and host ~= 'localhost' and host ~= '127.0.0.1' and host ~= '[::1]' then
+    SV:showMessageBox(NAME, 'A remote hub requires HTTPS.')
+    if not embedded then SV:finish() end
+    return
+  end
   local auth = {Authorization = 'Bearer ' .. token}
 
   local function request(method, path, body, callback)
@@ -56,13 +64,25 @@ function M.run()
     end)
   end
 
-  -- Removes the previous phrase so each export holds exactly one.
+  local previous
   local function clearProject()
     local project = SV:getProject()
+    if (project:getFileName() or '') ~= '' or project:getNumTracks() ~= 1 then error('Use an empty unsaved project') end
     local track = project:getTrack(1)
-    for i = track:getNumGroups(), 2, -1 do track:removeGroupReference(i) end
-    for i = project:getNumNoteGroupsInLibrary(), 1, -1 do
-      if project:getNoteGroup(i):getName() == NAME then project:removeNoteGroup(i) end
+    local main = track:getGroupReference(1)
+    if main:isInstrumental() or main:getTarget():getNumNotes() ~= 0 then error('Use an empty vocal track') end
+    if track:getNumGroups() > 1 then
+      local ref = track:getGroupReference(2)
+      if track:getNumGroups() ~= 2 or ref:isInstrumental() or ref:getTarget():getUUID() ~= previous then
+        error('The rendering track contains unrelated clips')
+      end
+      track:removeGroupReference(2)
+    end
+    if previous then
+      for i = project:getNumNoteGroupsInLibrary(), 1, -1 do
+        if project:getNoteGroup(i):getUUID() == previous then project:removeNoteGroup(i); break end
+      end
+      previous = nil
     end
   end
 
@@ -99,7 +119,8 @@ function M.run()
     local reference = SV:create('NoteGroupReference')
     reference:setTarget(group)
     project:getTrack(1):addGroupReference(reference)
-    return group:getUUID()
+    previous = group:getUUID()
+    return previous
   end
 
   local function selectVoice(groupUUID, voiceId, done)
