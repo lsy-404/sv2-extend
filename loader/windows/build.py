@@ -48,4 +48,18 @@ report={'platform':'windows-x86_64','crossCompiled':os.name!='nt','runtimeVerifi
 resources=out/'EditorLua';resources.mkdir(exist_ok=True)
 for name in ['sv2_extend.lua','sv2_extend_json.lua','editor_provider.lua','windows_runtime.lua']:
     shutil.copyfile(source.parents[1]/'plugins/lua-extend/lua'/name,resources/name)
+for name in ['remote_render.lua','remote_render_core.lua','voicerender.lua']:
+    shutil.copyfile(source.parents[1]/'plugins/remote-render'/name, resources/name)
+for module, title in [('remote_render', 'Remote Render'), ('voicerender', 'VoiceRender')]:
+    (resources/('opensv2-'+module+'.lua')).write_text(f"""function getClientInfo()
+  return {{name='{title}',author='SV2 Extend',category='SV2 Extend',versionNumber=1,minEditorVersion=0x020300}}
+end
+
+function main()
+  local root = os.getenv('OPEN_SV2_HOST_DATA_DIR')
+  if not root then SV:showMessageBox('{title}', 'Start the editor through Extend Loader.'); SV:finish(); return end
+  package.path = root:gsub('\\\\','/') .. '/Local/SV2Extend/EditorLua/?.lua;' .. package.path
+  require('{module}').run()
+end
+""", encoding='utf-8')
 subprocess.run([os.sys.executable,str(source.parents[1]/'plugins/sv2-mcp/windows/build.py'),'--out',str(out),'--compiler',args.prefix+'g++'],check=True)

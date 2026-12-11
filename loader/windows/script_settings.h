@@ -12,6 +12,7 @@ inline json fields(bool lua){
   {"exports.snapshot","读取导出状态","音频导出","exports"},{"exports.start","开始导出","音频导出","exports"},{"exports.status","查询导出任务","音频导出","exports"},{"exports.cancel","取消导出任务","音频导出","exports"},
   {"selection.read","读取工程与选区","工程与音高","editor"},{"notes.set_pitch","修改音符音高","工程与音高","editor"},{"pitch.read_range","读取音高曲线","工程与音高","editor"},{"pitch.replace_range","修改音高曲线","工程与音高","editor"},
   {"transport.status","读取播放状态","播放","editor"},{"transport.play","开始播放","播放","editor"},{"transport.stop","停止播放","播放","editor"},
+  {"audio.fetch","下载音频片段","音频轨","audio"},{"audio.compose","合成混音文件","音频轨","audio"},{"audio.upload","上传导出音频","音频轨","audio"},
   {"http.start","发起本地或在线请求","HTTP 请求","http"},{"http.status","查询请求结果","HTTP 请求","http"},{"http.cancel","取消请求","HTTP 请求","http"}};
  for(const auto &item:items)result.push_back({{"key",item[0]},{"title",item[1]},{"detail",item[0]},{"section",item[2]},{"legacyGroup",item[3]},{"type","boolean"},{"default",true}});
  result.push_back({{"key","showDetails"},{"title","显示运行详情"},{"type","boolean"},{"default",false}});return result;

@@ -14,6 +14,7 @@ SV2 Extend provides an in-process plugin Loader, realtime MCP, and Lua/JavaScrip
 - Use the Extend panel to remember an offline startup policy or change local and external extension HTTP permissions. Other plugins retain their own offline guards.
 - Keep the managed host’s original app name and icon when launching from Finder or the Start menu. Windows opens without a launcher console.
 - Run asynchronous Lua and JavaScript HTTP requests on Windows, with cancellation and separate access checks for loopback and remote services.
+- Connect Remote Render on Windows and export phrase mixes to WAV files. The panel shows the output path for import. Automatic audio track placement is available on macOS.
 - Choose Host network control during Windows setup to install the profile-bound network helper with administrator approval. The local MCP channel stays available offline.
 
 ## Platform status

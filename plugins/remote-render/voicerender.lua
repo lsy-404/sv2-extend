@@ -15,7 +15,7 @@ end
 function M.run()
   local Extend, json = require('sv2_extend'), require('sv2_extend_json')
   local hub, token = os.getenv('OPEN_SV2_VOICERENDER_HUB'), os.getenv('OPEN_SV2_VOICERENDER_TOKEN')
-  local workDir = (os.getenv('TMPDIR') or '/tmp'):gsub('/+$', '')
+  local workDir = (os.getenv('TEMP') or os.getenv('TMPDIR') or '/tmp'):gsub('\\', '/'):gsub('/+$', '')
   if not (hub and token) then
     SV:showMessageBox(NAME, 'VoiceRender is started by the Remote Render wake agent.')
     SV:finish(); return

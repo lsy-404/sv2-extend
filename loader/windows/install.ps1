@@ -58,7 +58,7 @@ foreach ($name in $files) {
     if ($source.PSIsContainer -or $source.Length -eq 0) { throw "Missing native artifact: $name" }
 }
 $editorResources = Join-Path $build 'EditorLua'
-foreach ($name in @('sv2_extend.lua', 'sv2_extend_json.lua', 'editor_provider.lua', 'windows_runtime.lua')) {
+foreach ($name in @('sv2_extend.lua', 'sv2_extend_json.lua', 'editor_provider.lua', 'windows_runtime.lua', 'remote_render.lua', 'remote_render_core.lua', 'voicerender.lua', 'opensv2-remote_render.lua', 'opensv2-voicerender.lua')) {
     if (!(Test-Path -LiteralPath (Join-Path $editorResources $name) -PathType Leaf)) { throw "Missing editor resource: $name" }
 }
 foreach ($process in Get-CimInstance Win32_Process) {

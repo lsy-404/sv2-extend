@@ -26,6 +26,7 @@ function M.run()
   local tracks = {}       -- trackId -> {index, segments, byKey}
   local mixes = {}        -- trackId -> {managedName, clips = {key -> {path, at}}, dirty, busy, file, waitingSince}
   local inflight = {}
+  local downloads, activeDownloads = {}, 0
   local failed = {}       -- trackId .. key -> true for phrases the server could not render
   local forceFull = false
 
@@ -50,6 +51,7 @@ function M.run()
 
   -- Each vocal track is mirrored by one instrumental track whose file is the mix of its rendered phrases.
   local attachable = Extend.audio ~= nil and Extend.audio.attachable()
+  local fileOutput = config.fileOutput == true
   local sequence = 0
 
   local function cacheDirectory()
@@ -83,23 +85,47 @@ function M.run()
     end
   end
 
+  local function pumpDownloads()
+    while activeDownloads < 3 and #downloads > 0 do
+      local start = table.remove(downloads, 1)
+      activeDownloads = activeDownloads + 1
+      start()
+    end
+  end
+
   local function onReady(trackId, descriptor)
     local track, key, a = tracks[trackId], descriptor.key, descriptor.audio
-    if not (attachable and track and key and a and a.url and track.byKey[key]) then return end
+    if not ((attachable or fileOutput) and track and key and a and a.url and track.byKey[key]) then return end
     local mix = mixFor(trackId)
     if mix.clips[key] or inflight[trackId .. key] then return end
     inflight[trackId .. key] = true
+    local origin = base
     local url = a.url:match('^https?://') and a.url or (base .. a.url)
     local at = track.byKey[key].start + (a.offset or 0)
-    Extend.audio.fetch({url = url, headers = url:sub(1, #base) == base and authHeaders() or nil, directory = cacheDirectory(), name = key}, function(fetched, e)
+    local function complete()
+      activeDownloads = activeDownloads - 1
       inflight[trackId .. key] = nil
-      if not fetched then log('fetch failed', key, e and e.code); return end
-      local current = tracks[trackId]
-      if current and current.byKey[key] then
-        mix.clips[key] = {path = fetched.path, at = at}
-        mix.dirty = true
-      end
-    end)
+      SV:setTimeout(0, pumpDownloads)
+    end
+    local function download()
+      if origin ~= base or not tracks[trackId] or not tracks[trackId].byKey[key] then complete(); return end
+      local headers = url:sub(1, #base + 1) == base .. '/' and authHeaders() or nil
+      Extend.audio.fetch({url = url, headers = headers, directory = cacheDirectory(), name = key}, function(fetched, e)
+        complete()
+        if not fetched then
+          if e and e.code == 'AUDIO_BUSY' then SV:setTimeout(500, function() onReady(trackId, descriptor) end)
+          else log('fetch failed', key, e and e.code); failed[trackId .. key] = true end
+          return
+        end
+        local current = tracks[trackId]
+        if origin == base and current and current.byKey[key] then
+          mix.clips[key] = {path = fetched.path, at = at}
+          mix.dirty = true
+        end
+      end)
+    end
+    downloads[#downloads + 1] = download
+    pumpDownloads()
   end
 
   local function handleReady(trackId, list)
@@ -107,7 +133,7 @@ function M.run()
   end
 
   local function publishMix(trackId, mix)
-    local index = managedIndex(mix)
+    local index = attachable and managedIndex(mix) or nil
     local current = tracks[trackId] and tracks[trackId].byKey or {}
     local clips = {}
     for key in pairs(mix.clips) do
@@ -124,6 +150,11 @@ function M.run()
     Extend.audio.compose({output = output, sampleRate = info.sampleRate, clips = clips, prune = trackId, keep = mix.file}, function(composed, e)
       mix.busy = false
       if not composed then log('compose failed', trackId, e and e.code); mix.dirty = true; return end
+      if fileOutput then
+        mix.file = output
+        Extend.request('remote.status', {mix = true, text = '混音文件  ' .. output})
+        return
+      end
       index = managedIndex(mix)
       local attached, ae = Extend.audio.attach({path = output, trackIndex = index or 0})
       if not attached then log('attach failed', trackId, ae and ae.code); mix.dirty = true; return end
@@ -279,6 +310,11 @@ function M.run()
       SV:setTimeout(failed and retryDelay(scanFailures) or SCAN_MS, tick)
     end
     local latest = Extend.request('remote.config', {})
+    if fileOutput and not (latest and latest.voice) then
+      sessionId = nil
+      schedule(false)
+      return
+    end
     if latest and latest.voice then
       if latest.server ~= base or latest.token ~= token then
         base, token, sessionId, forceFull = latest.server, latest.token, nil, true
@@ -297,7 +333,7 @@ function M.run()
     local trackCount, segmentCount, placedCount = 0, 0, 0
     for _, t in pairs(current) do trackCount = trackCount + 1; segmentCount = segmentCount + #t.segments end
     for _, m in pairs(mixes) do for _ in pairs(m.clips) do placedCount = placedCount + 1 end end
-    Extend.request('remote.status', {text = string.format('%s，%d 条轨，%d/%d 个乐句已放置', voice.id, trackCount, placedCount, segmentCount)})
+    Extend.request('remote.status', {text = string.format('%s，%d 条轨，%d/%d 个乐句%s', voice.id, trackCount, placedCount, segmentCount, fileOutput and '已下载' or '已放置')})
     local changed = core.changedTracks(forceFull and {} or declared, segmentsById)
     local function step(i)
       if i > #changed then schedule(false); return end
@@ -340,7 +376,7 @@ function M.run()
     end)
   end
 
-  if not attachable then
+  if not attachable and not fileOutput then
     SV:showMessageBoxAsync('Remote Render', 'Native audio placement is unavailable in this Loader. Segments are synced but rendered audio will not be placed.')
   end
 

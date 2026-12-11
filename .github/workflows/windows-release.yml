@@ -26,6 +26,13 @@ jobs:
           if ($target -ne 'x86_64-w64-mingw32') { throw "Unexpected MinGW target: $target" }
           python loader/windows/build.py --prefix "" --out "$env:RUNNER_TEMP\extend-build"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($case in 'windows_script_runtime', 'windows_script_settings', 'windows_export_wave') {
+            $program = Join-Path $env:RUNNER_TEMP "$case.exe"
+            g++ -std=c++17 -D_WIN32_WINNT=0x0602 -O2 -static "test/$case.cpp" -o $program
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $program
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           ./loader/windows/smoke.ps1 -BuildDirectory "$env:RUNNER_TEMP\extend-build"
 
       - name: Package the installer and independent plugins

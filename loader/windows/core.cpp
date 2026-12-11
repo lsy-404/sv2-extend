@@ -14,6 +14,8 @@
 #include "../packages/package_runtime.h"
 #include "package_network.h"
 #include "script_http.h"
+#include "script_audio.h"
+#include "remote_render.h"
 #include "../packages/package_crypto.h"
 #include "../../sdk/include/loader_api.h"
 #include "../../sdk/include/extend_platform.h"
@@ -104,6 +106,8 @@ json script_call(const std::string &method,const json &args,bool javascript){
  if(!on_main())return editor_lua::Service::fail("MAIN_THREAD_REQUIRED");if(!args.is_object())return editor_lua::Service::fail("INVALID_ARGUMENT");
  if(const char *denied=script_settings::denial(javascript?js_runtime:lua_runtime,method,args))return editor_lua::Service::fail(denied);
  if(managed && script_http::polling_method(method))return script_http::call(method,args);
+ if(managed && (method=="remote.config" || method=="remote.status"))return remote_render::call(method,args);
+ if(managed && method=="audio.native_status")return script_http::success({{"attachable",false},{"fileOutput",true}});
  if(method=="runtime.info")return editor_lua::Service::success({{"pid",GetCurrentProcessId()},{"mainThread",true},{"apiVersion",1},{"transport","in-process-call"},{"usesEnvironmentState",false},{"usesFilesOrPipes",false},{"javascriptNativeAvailable",javascript_gate::ready()}});
  if(method=="runtime.capabilities")return editor_lua::Service::success(capability_snapshot());
  if(method.rfind("voice.",0)==0&&native_voice)return native_voice->call(method,args);
@@ -127,7 +131,12 @@ void request(const char *method,const char *arguments,loader_json_completion com
  auto fail=[&](const char *code){std::string body=json{{"ok",false},{"error",{{"code",code}}}}.dump();completion(body.data(),body.size(),context);};
  if(!method||strlen(method)>128||!arguments||strlen(arguments)>1024*1024){fail("INVALID_ARGUMENT");return;}
  auto parsed=json::parse(arguments,nullptr,false);if(!parsed.is_object()){fail("INVALID_ARGUMENT");return;}
- auto value=std::make_unique<Request>();value->method=method;value->arguments=arguments;value->completion=completion;value->context=context;value->deadline=GetTickCount64()+6000;auto r=value.get();bool full=false;
+ if (on_main() && managed && script_http::polling_method(method)) {
+  auto response = script_http::call(method, parsed).dump();
+  completion(response.data(), response.size(), context);
+  return;
+ }
+ auto value=std::make_unique<Request>();value->method=method;value->arguments=arguments;value->completion=completion;value->context=context;value->deadline=GetTickCount64()+(value->method.rfind("audio.",0)==0 || value->method.rfind("http.",0)==0 ? 12000 : 6000);auto r=value.get();bool full=false;
  {std::lock_guard<std::mutex> guard(requests_mutex);full=requests.size()>=65536;if(!full)requests.push_back(std::move(value));}
  if(full){fail("REQUEST_LIMIT");return;}if(on_main())dispatch_request(r);else if(!PostMessageW(dispatcher,WM_APP+1,0,(LPARAM)r))error(r,"DISPATCH_UNAVAILABLE");
 }
@@ -506,6 +515,22 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
  native_export=std::make_unique<export_service::Service>();native_export->available=managed&&editor_gate_result==LOADER_OK&&export_native::install(main_thread);
  native_voice=std::make_unique<voice_service::Service>(main_thread);if(managed)native_voice->installed=voice_adapter::install(main_thread)==0;
  lua_runtime.ready=editor_gate_result==LOADER_OK;if(managed)javascript_gate::install(editor_gate::call_json,loaderJavaScriptModule);js_runtime.ready=javascript_gate::ready();script_settings::register_runtime(lua_runtime,true);script_settings::register_runtime(js_runtime,false);
+ if (managed && editor_gate_result == LOADER_OK) {
+  if (script_audio::install(register_provider, root/L"host-data") == LOADER_OK) {
+   script_audio::owned_export = [](const fs::path &path, const BY_HANDLE_FILE_INFORMATION &file) {
+    for (const auto &entry : native_export->jobs) {
+     const auto &job = entry.second;
+     if (job.state != "completed" || job.output.lexically_normal() != path.lexically_normal()) continue;
+     const auto &id = job.audio.identity;
+     if (id.dwVolumeSerialNumber == file.dwVolumeSerialNumber && id.nFileIndexHigh == file.nFileIndexHigh &&
+         id.nFileIndexLow == file.nFileIndexLow && CompareFileTime(&id.ftLastWriteTime, &file.ftLastWriteTime) == 0)
+      return true;
+    }
+    return false;
+   };
+   if (remote_render::install(&api,post_main) != LOADER_OK) log_message("remote-render-panel-unavailable");
+  } else log_message("script-audio-unavailable");
+ }
  load_packages();startup_receipt();log_message("windows-resident-ready");return 0;
 }
 extern "C" __declspec(dllexport) const loader_api_v1 *ExtendGetAPI(){return dispatcher?&api:nullptr;}

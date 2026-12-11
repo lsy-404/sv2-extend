@@ -53,4 +53,4 @@ VoiceRender 把每个乐句放在空工程第 1 轨的独立音符组中（乐�
 | 平台 | 状态 |
 | --- | --- |
 | macOS / SV2 2.3.0 arm64 | `attach` 按可执行文件 UUID 和函数字节摘要识别宿主。已在宿主网络阻断下的已安装入口中验证：面板列出参考服务端声库，同步建立 `(Remote)` 音频轨，修改一个音符后只下载该乐句并替换同一条音频轨的音频。 |
-| Windows | `fetch`、`compose` 不依赖平台；`attach` 和面板尚未实现。 |
+| Windows x64 | 在 Remote Render 面板中选择服务与声库，运行同名 Lua 脚本。增量下载乐句，混音文件写到工程旁的 `<工程名>.remote-render` 目录，未保存工程使用当前配置的 `plugin-data/remote-render`。面板显示最新 WAV 的路径。可在编辑器中导入这个文件，当前版本不自动回填或清除历史混音。VoiceRender 使用受管临时目录中的导出文件。 |

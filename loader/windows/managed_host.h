@@ -32,7 +32,16 @@ static void editor_resources(const fs::path &native,const fs::path &data){
  auto previous=scripts/L".sv2-extend-lua";if(fs::exists(previous)){inspect(previous);require(modules_owned(previous),"Existing script module directory is not Loader-owned");fs::rename(previous,local/(L"EditorLua.previous."+identifier()));}
  if(fs::exists(target)){require(modules_owned(target),"Existing script module directory is not Loader-owned");}else{fs::create_directory(target);std::ofstream file(owner,std::ios::binary);file<<"sv2-extend\n";require(bool(file),"Cannot mark editor resource directory");}
  auto entry=scripts/L"opensv2-loader-runtime.lua";auto next=contents(resources/L"windows_runtime.lua");if(fs::exists(entry))require(contents(entry).find("name='SV2 Extend Runtime'")!=std::string::npos,"Existing script entry is not Loader-owned");
- for(const auto *name:{L"sv2_extend.lua",L"sv2_extend_json.lua",L"editor_provider.lua"})require(CopyFileW((resources/name).c_str(),(target/name).c_str(),FALSE)!=FALSE,"Cannot install editor module");
+ for(const auto *name:{L"sv2_extend.lua",L"sv2_extend_json.lua",L"editor_provider.lua",L"remote_render.lua",L"remote_render_core.lua",L"voicerender.lua"})require(CopyFileW((resources/name).c_str(),(target/name).c_str(),FALSE)!=FALSE,"Cannot install editor module");
+ for (const auto *name : {L"opensv2-remote_render.lua", L"opensv2-voicerender.lua"}) {
+  auto destination = scripts/name;
+  if (fs::exists(destination)) {
+   inspect(destination);
+   require(contents(destination).find("author='SV2 Extend',category='SV2 Extend'") != std::string::npos,
+           "Existing render entry is not Loader-owned");
+  }
+  require(CopyFileW((resources/name).c_str(), destination.c_str(), FALSE) != FALSE,"Cannot install render entry");
+ }
  require(CopyFileW((resources/L"windows_runtime.lua").c_str(),entry.c_str(),FALSE)!=FALSE,"Cannot install editor runtime entry");
 }
 struct State {

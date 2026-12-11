@@ -180,7 +180,8 @@ inline DWORD wait_for(Transfer &job, DWORD expected, DWORD *length = nullptr) {
     return ERROR_SUCCESS;
 }
 
-inline json perform(const std::shared_ptr<Transfer> &transfer) {
+inline json receive(const std::shared_ptr<Transfer> &transfer, size_t limit, DWORD &status,
+    std::string &body) {
     const int timeout_ms = static_cast<int>(std::chrono::milliseconds(request_timeout).count());
     auto &job = *transfer;
     auto &request = job.request;
@@ -218,10 +219,9 @@ inline json perform(const std::shared_ptr<Transfer> &transfer) {
     if (!WinHttpReceiveResponse(call.value, nullptr)) return transport_failure(GetLastError());
     error = wait_for(job, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE);
     if (error) return transport_failure(error);
-    DWORD status = 0, size = sizeof status;
+    DWORD size = sizeof status;
     if (!WinHttpQueryHeaders(call.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) return transport_failure(GetLastError());
-    std::string body;
     for (;;) {
         if (!WinHttpReadData(call.value, job.buffer.data(), static_cast<DWORD>(job.buffer.size()), nullptr))
             return transport_failure(GetLastError());
@@ -229,9 +229,17 @@ inline json perform(const std::shared_ptr<Transfer> &transfer) {
         error = wait_for(job, WINHTTP_CALLBACK_STATUS_READ_COMPLETE, &length);
         if (error) return transport_failure(error);
         if (!length) break;
-        if (body.size() + length > max_response) return failure("HTTP_RESPONSE_TOO_LARGE");
+        if (body.size() + length > limit) return failure("HTTP_RESPONSE_TOO_LARGE");
         body.append(job.buffer.data(), length);
     }
+    return nullptr;
+}
+
+inline json perform(const std::shared_ptr<Transfer> &transfer) {
+    DWORD status = 0;
+    std::string body;
+    auto error = receive(transfer, max_response, status, body);
+    if (!error.is_null()) return error;
     const auto length = body.size();
     bool utf8 = body.empty() || !package_network::wide(body).empty();
     json payload;
@@ -284,6 +292,10 @@ struct Record {
 inline std::map<std::string, Record> records;
 inline Permission allowed = nullptr;
 
+inline bool permitted(const Outbound &request) {
+    return allowed && allowed(local_host(request.host));
+}
+
 inline void expire() {
     const auto now = Clock::now();
     for (auto item = records.begin(); item != records.end();) {
@@ -310,7 +322,7 @@ inline json call(const std::string &method, const json &args) {
     if (method == "http.start") {
         Outbound request;
         if (!parse(args, false, request)) return failure("INVALID_HTTP_REQUEST");
-        if (!allowed || !allowed(local_host(request.host))) return failure("HTTP_ACCESS_DENIED");
+        if (!permitted(request)) return failure("HTTP_ACCESS_DENIED");
         if (records.size() >= max_records) return failure("HTTP_BUSY");
         std::string random(16, '\0');
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(random.data()),
@@ -365,7 +377,7 @@ inline void invoke(const char *method, const char *arguments, loader_json_comple
         reply(failure("INVALID_HTTP_REQUEST"));
         return;
     }
-    if (!allowed || !allowed(local_host(request.host))) {
+    if (!permitted(request)) {
         reply(failure("HTTP_ACCESS_DENIED"));
         return;
     }
