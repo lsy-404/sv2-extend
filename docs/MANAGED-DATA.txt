@@ -1,14 +1,14 @@
 Extend Loader 数据目录与托管宿主
 
 已安装入口：~/Applications/Extend Loader.app
-直接打开会验证官方应用签名，自动准备或复用隔离副本，然后通过 exec 转入宿主。生产运行时驻留 SV2，不保留外部管理进程。官方安装不改签；托管副本使用本地 ad hoc 签名。原版应用名称、窗口标题和图标保留，内部缓存目录名不作为展示标题。
+从 Finder 打开时，启动器在后台验证官方应用签名，准备或复用受管副本，再交给系统打开。启动器随后退出，Dock 显示原版应用名称和图标。带参数启动宿主时，启动器通过 exec 保持同一 PID。扩展运行在 SV2 内。官方安装不改签，受管副本使用本地 ad hoc 签名。
 
 目录选择
 默认 Loader 数据目录是 ~/Library/Application Support/Dreamtonics/Open SV2 Loader，位于原版 Synthesizer V Studio 2 数据目录旁边。“旁置”指数据目录位置，不要求把程序放进原版安装目录。也可选择其他独立目录。
 
 按住 Option 启动 Loader 可打开设置，或执行：
 "$HOME/Applications/Extend Loader.app/Contents/MacOS/ExtendLoader" --settings --configure-only
-设置包含官方应用位置、Loader 数据目录、是否隔离宿主应用数据，以及 Lua/JS 的本地和在线 HTTP 权限。设置用于后续启动；切换目录前应退出使用原目录的受管宿主。
+启动器设置包含官方应用位置、Loader 数据目录、宿主数据隔离和扩展 HTTP 权限上限。设置用于后续启动。切换目录前应退出使用原目录的受管宿主。运行时在 Extend 面板中单独控制宿主联网和扩展的本机、外部请求权限。
 
 可用参数：
 --data-dir /absolute/profile：选择目录
@@ -41,6 +41,6 @@ runtimes/<资源指纹>/<官方应用文件名>.app：受管副本和 receipt
 选择没有 settings.json 的新目录时，复制 plugins、plugin-data、插件事务/备份、preferences、logs、cache、host-home，旧目录保留；受管运行时在新目录生成。目的地有同名待迁移数据时拒绝覆盖。选择已有且配置匹配的 profile 会直接启用它，不合并另一 profile 的数据。嵌套迁移和使用官方应用/原版数据目录作为 Loader 根目录均被拒绝。macOS 偏好设置只保存所选目录的位置指针。
 
 保护和验证范围
-已实际验证：不同目录准备/启动、原目录保留、冲突拒绝、存储身份、宿主内模块与同 PID exec、已安装入口读取工程/声库及原生导出可用性。平台和数据路径原生适配有版本限制；x86_64 尚无真实宿主验收。
+已实际验证：不同目录准备/启动、原目录保留、冲突拒绝、存储身份、宿主内模块、Finder 打开和带参数启动时的同 PID exec、已安装入口读取工程/声库及原生导出可用性。平台和数据路径原生适配有版本限制；x86_64 尚无真实宿主验收。
 
 全宿主网络覆盖状态见 NETWORK-STATUS.md。持久恢复 guard 不能因插件缺失或初始化失败被静默忽略；必需早期插件无法接入时拒绝宿主初始化。插件安装/启停/更新/删除在 Extend 控制面板；脚本面板底部仅提供重新打开 Extend 的入口。
