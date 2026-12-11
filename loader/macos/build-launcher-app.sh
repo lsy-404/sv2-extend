@@ -27,6 +27,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>0.11.0</string>
 <key>CFBundleVersion</key><string>31</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

@@ -6,8 +6,14 @@ Remove-Item $report -ErrorAction SilentlyContinue
 $launcher = Join-Path $build 'ExtendLauncher.exe'
 $fixture = Join-Path $build 'ExtendFixture.exe'
 $profile = Join-Path $build 'smoke-profile'
-$receipt = & $launcher --fixture $fixture $profile $report
-if ($LASTEXITCODE -ne 0) { throw "Bootstrap failed: $LASTEXITCODE" }
+$start = [Diagnostics.ProcessStartInfo]::new($launcher)
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+$start.Arguments = '--fixture "' + $fixture + '" "' + $profile + '" "' + $report + '"'
+$process = [Diagnostics.Process]::Start($start)
+$receipt = $process.StandardOutput.ReadToEnd()
+$process.WaitForExit()
+if ($process.ExitCode -ne 0) { throw "Bootstrap failed: $($process.ExitCode)" }
 $launch = $receipt | ConvertFrom-Json
 if (!$launch.residentCore -or !$launch.fixtureOnly) { throw 'Invalid launcher receipt' }
 $deadline = [DateTime]::UtcNow.AddSeconds(10)
