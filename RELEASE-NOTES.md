@@ -4,7 +4,7 @@ Install Synthesizer V Studio 2 Pro before opening the Loader. The same Loader ru
 
 ## macOS sign-in
 
-Hold Option when opening the Loader and choose **单次登录** to sign in to one profile. Confirm the macOS prompt and wait for **SV 登录** in the menu bar before signing in. End the session from that menu or quit the selected SV2 instance and approve the switch back to the original app. Use **恢复原版** if you force-quit the Loader. Normal launches leave the default app unchanged.
+Hold Option when opening the Loader and choose **单次登录** to sign in to one profile. Confirm the macOS prompt and wait for **SV 登录** in the menu bar before signing in. End the session from that menu or quit the selected SV2 instance and approve the switch back to the original app. Use **恢复原版** if you force-quit the Loader. Normal launches bring the same running profile and version to the front and leave the default app unchanged.
 
 ## Fixes
 

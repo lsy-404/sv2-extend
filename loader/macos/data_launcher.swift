@@ -33,6 +33,7 @@ let home = fm.homeDirectoryForCurrentUser
 let originalData = home.appendingPathComponent("Library/Application Support/Dreamtonics/Synthesizer V Studio 2")
 let alongsideData = originalData.deletingLastPathComponent().appendingPathComponent("Open SV2 Loader")
 let arguments = Array(CommandLine.arguments.dropFirst())
+let interactiveLaunch = arguments.isEmpty || arguments == ["--settings"]
 func canonical(_ path: String) -> URL {
     URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath()
 }
@@ -445,8 +446,7 @@ enum LaunchChoice: Int {
     let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)
     let alert = NSAlert(); alert.messageText = "Extend Loader 设置"
     alert.informativeText = "数据目录可位于原版数据旁边，或使用独立位置。原版应用和数据保持不动。"
-    let showActions = arguments.isEmpty || arguments == ["--settings"]
-    alert.addButton(withTitle: showActions ? "继续" : "保存"); alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+    alert.addButton(withTitle: interactiveLaunch ? "继续" : "保存"); alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
     stack.addArrangedSubview(NSTextField(labelWithString: "官方应用位置"))
     let source = NSTextField(string: previous.sourceApplication); source.frame.size.width = 620; stack.addArrangedSubview(source)
@@ -464,8 +464,8 @@ enum LaunchChoice: Int {
     action.setAccessibilityLabel("本次操作")
     let row = NSStackView(views: [NSTextField(labelWithString: "本次操作"), action])
     row.orientation = .horizontal
-    if showActions { stack.addArrangedSubview(row) }
-    stack.frame = NSRect(x: 0, y: 0, width: 620, height: showActions ? 260 : 230); alert.accessoryView = stack
+    if interactiveLaunch { stack.addArrangedSubview(row) }
+    stack.frame = NSRect(x: 0, y: 0, width: 620, height: interactiveLaunch ? 260 : 230); alert.accessoryView = stack
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
     let root = canonical(directory.stringValue)
     guard let choice = LaunchChoice(rawValue: action.indexOfSelectedItem) else { return nil }
@@ -525,13 +525,13 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if arguments.contains("--prepare-only") { print(receipt.appDirectory); return }
     if nativeData == nil { try installLuaResources(root, assets: assetDirectory()) }
     for name in ["logs", "plugins", "plugins/network-probe", "plugins/network-probe/data"] { try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-    if arguments.isEmpty || choice == .singleLogin {
+    if interactiveLaunch {
         let configuration = NSWorkspace.OpenConfiguration()
         var environment = ProcessInfo.processInfo.environment
         environment["OPEN_SV2_LOADER_DATA_DIR"] = root.path
         configuration.environment = environment
+        let target = canonical(receipt.appDirectory)
         if choice == .singleLogin {
-            let target = canonical(receipt.appDirectory)
             let original = canonical(settings.sourceApplication)
             let expected = root.appendingPathComponent("runtimes").appendingPathComponent(String(receipt.fingerprint.prefix(24))).appendingPathComponent(original.lastPathComponent)
             guard target.path == expected.path, receipt.sourceApplication == original.path else {
@@ -541,8 +541,14 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
             try await LoginDestination.perform(choice, original: original, managed: target, configuration: configuration)
             return
         }
+        if let host = NSWorkspace.shared.runningApplications.first(where: { app in
+            !app.isTerminated && app.bundleURL.map { canonical($0.path) } == target
+        }) {
+            host.activate(options: [.activateIgnoringOtherApps])
+            return
+        }
         configuration.createsNewApplicationInstance = true
-        _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: receipt.appDirectory), configuration: configuration)
+        _ = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration)
         return
     }
     setenv("OPEN_SV2_LOADER_DATA_DIR", root.path, 1)
