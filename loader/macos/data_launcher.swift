@@ -223,12 +223,15 @@ func storageBundleIdentifier(root: URL, sourceIdentifier: String) -> String {
     let key = "OpenSV2.HostStorage.v1\n" + sourceIdentifier + "\n" + canonical(root.path).path
     return "io.opensv2.extended-host.p" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
 }
-func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
-    try validate(settings)
-    let source = canonical(settings.sourceApplication); let root = canonical(settings.dataDirectory)
+func verifyOriginal(_ source: URL) throws {
     _ = try run("/usr/bin/codesign", ["--verify", "--strict", source.path])
     let signature = try run("/usr/bin/codesign", ["-dv", "--verbose=4", source.path])
     guard signature.contains("TeamIdentifier=9DV6HJ52BP") else { throw LoaderError(message: "The source application is not signed by Dreamtonics.") }
+}
+func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
+    try validate(settings)
+    let source = canonical(settings.sourceApplication); let root = canonical(settings.dataDirectory)
+    try verifyOriginal(source)
     let plistURL = source.appendingPathComponent("Contents/Info.plist")
     guard let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plistURL), format: nil) as? [String: Any],
           let executable = info["CFBundleExecutable"] as? String, !executable.contains("/") else { throw LoaderError(message: "Invalid SV2 bundle metadata.") }
@@ -299,11 +302,141 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     try fm.moveItem(at: staging, to: destination)
     return receipt
 }
-func settingsDialog(_ previous: LoaderSettings) throws -> LoaderSettings? {
+enum LaunchChoice: Int {
+    case normal, singleLogin, restoreOriginal
+}
+
+@MainActor final class LoginWindow: NSObject, NSApplicationDelegate {
+    private let host: NSRunningApplication
+
+    init(_ host: NSRunningApplication) { self.host = host }
+
+    @objc private func showHost() { host.activate(options: [.activateIgnoringOtherApps]) }
+
+    @objc private func hostExited(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app == host {
+            finish()
+        }
+    }
+
+    @objc private func finish() {
+        NSApp.stop(nil)
+        // Wake the event loop when termination arrived outside an input event.
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(wake, atStart: true)
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        finish()
+        return .terminateCancel
+    }
+
+    func waitForExit() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(hostExited(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.title = "SV 登录"
+        let menu = NSMenu()
+        menu.addItem(withTitle: "显示本次登录的窗口", action: #selector(showHost), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "结束单次登录并恢复原版", action: #selector(finish), keyEquivalent: "").target = self
+        item.menu = menu
+        NSApp.delegate = self
+        defer {
+            NSApp.delegate = nil
+            center.removeObserver(self)
+            NSStatusBar.system.removeStatusItem(item)
+        }
+        if !host.isTerminated {
+            showHost()
+            NSApp.run()
+        }
+    }
+}
+
+@MainActor enum LoginDestination {
+    private static let scheme = "dreamtonics-svstudio2"
+    private static var current: URL? {
+        NSWorkspace.shared.urlForApplication(toOpen: URL(string: scheme + ":")!).map { canonical($0.path) }
+    }
+
+    static func confirm(_ choice: LaunchChoice, settings: LoaderSettings) -> Bool {
+        let alert = NSAlert()
+        if choice == .restoreOriginal {
+            alert.messageText = "恢复原版接收 SV2 登录？"
+            alert.informativeText = "macOS 将使用原版 SV2 打开登录请求。\n\(settings.sourceApplication)"
+            alert.addButton(withTitle: "恢复原版")
+        } else {
+            alert.messageText = "仅在此配置中登录？"
+            alert.informativeText = "macOS 会临时将此用户的所有 SV2 登录交给这个窗口。期间请勿在原版或其他配置登录。\n\n看到菜单栏「SV 登录」后再登录。退出此 SV2，或从该菜单提前结束，系统会请求恢复原版。\n\n当前配置\n\(settings.dataDirectory)"
+            alert.addButton(withTitle: "开始单次登录")
+        }
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private static func select(_ application: URL) async throws {
+        try await NSWorkspace.shared.setDefaultApplication(at: application, toOpenURLsWithScheme: scheme)
+        guard current == application else { throw LoaderError(message: "macOS 未选中指定的 SV2 应用。请检查系统确认提示。") }
+    }
+
+    static func perform(_ choice: LaunchChoice, original: URL, managed: URL? = nil, configuration: NSWorkspace.OpenConfiguration? = nil) async throws {
+        guard Bundle(url: original)?.bundleIdentifier == "com.dreamtonics.svstudio2.pro" else {
+            throw LoaderError(message: "请选择官方 Synthesizer V Studio 2 Pro 应用。")
+        }
+        let directory = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let lock = open(directory.appendingPathComponent("io.opensv2.extend-loader.login.lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw LoaderError(message: "无法创建单次登录锁。请检查应用支持目录的权限。") }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw LoaderError(message: "另一项单次登录正在进行。请先从菜单栏「SV 登录」结束它。")
+        }
+        if choice == .restoreOriginal {
+            if current != original { try await select(original) }
+            return
+        }
+        guard let managed, let configuration, current == original else {
+            throw LoaderError(message: "当前接收登录的程序不是所选原版。为保留现有选择，未启用单次登录。如需恢复，请在 Loader 设置中选择「恢复原版」。")
+        }
+        guard let identifier = Bundle(url: managed)?.bundleIdentifier else {
+            throw LoaderError(message: "无法识别受管应用。")
+        }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { !$0.isTerminated }
+        guard running.count <= 1 else { throw LoaderError(message: "此配置已打开多个实例。请先只保留一个窗口。") }
+        let host: NSRunningApplication
+        if let active = running.first {
+            host = active
+        } else {
+            configuration.createsNewApplicationInstance = false
+            configuration.activates = false
+            host = try await NSWorkspace.shared.openApplication(at: managed, configuration: configuration)
+        }
+        guard let actual = host.bundleURL, canonical(actual.path) == managed, !host.isTerminated else {
+            throw LoaderError(message: "当前配置已在其他版本中打开，或宿主已退出。请退出旧窗口后重试。")
+        }
+        guard current == original else { throw LoaderError(message: "登录接收程序已更改，已保留新选择。") }
+        do {
+            try await select(managed)
+            LoginWindow(host).waitForExit()
+        } catch {
+            if current == managed { try await restore(original) }
+            throw error
+        }
+        if current == managed { try await restore(original) }
+    }
+
+    private static func restore(_ original: URL) async throws {
+        do { try await select(original) }
+        catch { throw LoaderError(message: "未能恢复原版接收登录。请按住 Option 打开 Extend Loader，选择「恢复原版」并确认 macOS 提示。\n\(error.localizedDescription)") }
+    }
+}
+
+@MainActor func settingsDialog(_ previous: LoaderSettings) throws -> (LoaderSettings, LaunchChoice)? {
     let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)
     let alert = NSAlert(); alert.messageText = "Extend Loader 设置"
     alert.informativeText = "数据目录可位于原版数据旁边，或使用独立位置。原版应用和数据保持不动。"
-    alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
+    let showActions = arguments.isEmpty || arguments == ["--settings"]
+    alert.addButton(withTitle: showActions ? "继续" : "保存"); alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
     stack.addArrangedSubview(NSTextField(labelWithString: "官方应用位置"))
     let source = NSTextField(string: previous.sourceApplication); source.frame.size.width = 620; stack.addArrangedSubview(source)
@@ -315,11 +448,19 @@ func settingsDialog(_ previous: LoaderSettings) throws -> LoaderSettings? {
     local.state = previous.allowScriptHTTPLocal ? .on : .off; stack.addArrangedSubview(local)
     let online = NSButton(checkboxWithTitle: "允许扩展脚本请求在线及其他网络服务", target: nil, action: nil)
     online.state = previous.allowScriptHTTPOnline ? .on : .off; stack.addArrangedSubview(online)
-    stack.addArrangedSubview(NSTextField(labelWithString: "适用于 Lua / JS 的共享 HTTP API；下次启动生效。"))
-    stack.frame = NSRect(x: 0, y: 0, width: 620, height: 250); alert.accessoryView = stack
+    stack.addArrangedSubview(NSTextField(labelWithString: "Lua 和 JS 共用以上两项网络设置，下次启动生效。"))
+    let action = NSPopUpButton(frame: .zero, pullsDown: false)
+    action.addItems(withTitles: ["保存并启动", "单次登录（退出后恢复原版）", "恢复原版（不保存、不启动）"])
+    action.setAccessibilityLabel("本次操作")
+    let row = NSStackView(views: [NSTextField(labelWithString: "本次操作"), action])
+    row.orientation = .horizontal
+    if showActions { stack.addArrangedSubview(row) }
+    stack.frame = NSRect(x: 0, y: 0, width: 620, height: showActions ? 260 : 230); alert.accessoryView = stack
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
     let root = canonical(directory.stringValue)
-    return LoaderSettings(sourceApplication: canonical(source.stringValue).path, dataMode: root == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: root.path, scriptHTTPLocal: local.state == .on, scriptHTTPOnline: online.state == .on, hostDataNamespace: isolation.state == .on)
+    guard let choice = LaunchChoice(rawValue: action.indexOfSelectedItem) else { return nil }
+    let edited = LoaderSettings(sourceApplication: canonical(source.stringValue).path, dataMode: root == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: root.path, scriptHTTPLocal: local.state == .on, scriptHTTPOnline: online.state == .on, hostDataNamespace: isolation.state == .on)
+    return (edited, choice)
 }
 func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     for (option, local) in [("--script-http-local", true), ("--script-http-online", false)] {
@@ -336,7 +477,11 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
 }
 @MainActor func main() async throws {
     var settings = try currentSettings(); let previous = settings
-    if arguments.contains("--settings") || (arguments.isEmpty && NSEvent.modifierFlags.contains(.option)) { guard let edited = try settingsDialog(settings) else { return }; settings = edited }
+    var choice = LaunchChoice.normal
+    if arguments.contains("--settings") || (arguments.isEmpty && NSEvent.modifierFlags.contains(.option)) {
+        guard let edited = try settingsDialog(settings) else { return }
+        (settings, choice) = edited
+    }
     if let i = arguments.firstIndex(of: "--data-dir"), i + 1 < arguments.count {
         settings.dataDirectory = canonical(arguments[i + 1]).path
         settings.dataMode = canonical(settings.dataDirectory) == canonical(alongsideData.path) ? "alongside-original-data" : "independent"
@@ -347,6 +492,15 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if arguments.contains("--status") {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         print(String(decoding: try encoder.encode(settings), as: UTF8.self)); return
+    }
+    if choice != .normal {
+        guard LoginDestination.confirm(choice, settings: settings) else { return }
+        if choice == .restoreOriginal {
+            let original = canonical(settings.sourceApplication)
+            try verifyOriginal(original)
+            try await LoginDestination.perform(choice, original: original)
+            return
+        }
     }
     try saveSettings(settings, previous: previous)
     settings = try currentSettings() // Existing destinations keep their own settings unless explicitly overridden.
@@ -361,11 +515,22 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if arguments.contains("--prepare-only") { print(receipt.appDirectory); return }
     if nativeData == nil { try installLuaResources(root, assets: assetDirectory()) }
     for name in ["logs", "plugins", "plugins/network-probe", "plugins/network-probe/data"] { try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-    if arguments.isEmpty {
+    if arguments.isEmpty || choice == .singleLogin {
         let configuration = NSWorkspace.OpenConfiguration()
         var environment = ProcessInfo.processInfo.environment
         environment["OPEN_SV2_LOADER_DATA_DIR"] = root.path
         configuration.environment = environment
+        if choice == .singleLogin {
+            let target = canonical(receipt.appDirectory)
+            let original = canonical(settings.sourceApplication)
+            let expected = root.appendingPathComponent("runtimes").appendingPathComponent(String(receipt.fingerprint.prefix(24))).appendingPathComponent(original.lastPathComponent)
+            guard target.path == expected.path, receipt.sourceApplication == original.path else {
+                throw LoaderError(message: "受管应用与当前配置不一致，未启用单次登录。")
+            }
+            NSApp.setActivationPolicy(.accessory)
+            try await LoginDestination.perform(choice, original: original, managed: target, configuration: configuration)
+            return
+        }
         configuration.createsNewApplicationInstance = true
         _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: receipt.appDirectory), configuration: configuration)
         return
@@ -382,7 +547,7 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
 }
 do { try await main() } catch {
     fputs("Extend Loader: \(error.localizedDescription)\n", stderr)
-    if !arguments.contains(where: { $0.hasPrefix("--") }) {
+    if arguments.contains("--settings") || !arguments.contains(where: { $0.hasPrefix("--") }) {
         let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)
         let alert = NSAlert(); alert.messageText = "Extend Loader 启动失败"; alert.informativeText = error.localizedDescription; alert.runModal()
     }
