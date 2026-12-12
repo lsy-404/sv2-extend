@@ -34,6 +34,7 @@ static NSArray *scan(void){
   NSData *data=[NSData dataWithContentsOfFile:manifest];if(!data||data.length>65536)continue;
   id definition=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
   if(![definition isKindOfClass:NSDictionary.class]||![definition[@"schema"] isEqual:@1]||CFGetTypeID((__bridge CFTypeRef)definition[@"schema"])==CFBooleanGetTypeID()||!identifier(definition[@"id"]))continue;
+  if(definition[@"scriptModule"]||[@[@"opensv2.lua-extend",@"opensv2.javascript-extend"] containsObject:definition[@"id"]])continue;
   if(definition[@"enabled"]&&CFGetTypeID((__bridge CFTypeRef)definition[@"enabled"])!=CFBooleanGetTypeID())continue;
   if(definition[@"enabled"]&&![definition[@"enabled"] boolValue])continue;
   if([ids containsObject:definition[@"id"]])return nil;

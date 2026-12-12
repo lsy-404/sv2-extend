@@ -1,4 +1,4 @@
-"""Build one native Extend plugin from one or more platform build directories."""
+"""Build a script module or combine platform builds for a native Extend plugin."""
 import argparse
 import json
 from pathlib import Path, PurePosixPath
@@ -12,7 +12,9 @@ def package(sources, out, notices=(), resources=None, name_override=None):
     files = {}
     for folder in sources:
         plugin = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
-        libraries = plugin.pop("nativeLibraries")
+        if "scriptModule" in plugin and plugin.keys() & {"nativeLibraries", "nativeHelpers", "startupGuard"}:
+            raise ValueError(f"Script modules cannot load native code: {folder}")
+        libraries = plugin.pop("nativeLibraries", {})
         helpers = plugin.pop("nativeHelpers", {})
         guards = plugin.pop("startupGuard", {})
         if manifest is None:
@@ -20,7 +22,7 @@ def package(sources, out, notices=(), resources=None, name_override=None):
         if (plugin != manifest or plugin.get("schema") != 1 or
                 not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,95}", plugin["id"]) or
                 not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", plugin["version"]) or
-                not libraries or set(helpers) - libraries.keys() or set(guards) - libraries.keys()):
+                set(helpers) - libraries.keys() or set(guards) - libraries.keys()):
             raise ValueError(f"Inconsistent plugin manifest in {folder}")
         for key, items in (("nativeLibraries", libraries), ("nativeHelpers", helpers), ("startupGuard", guards)):
             if items:
@@ -28,7 +30,25 @@ def package(sources, out, notices=(), resources=None, name_override=None):
                 if entries.keys() & items.keys():
                     raise ValueError(f"Duplicate platform in {folder}")
                 entries.update(items)
-        paths = set(libraries.values())
+        if "scriptModule" in plugin:
+            modules = {
+                "opensv2.lua-extend": ("Lua Extend", "lua/sv2_extend.lua"),
+                "opensv2.javascript-extend": ("JS Extend", "sv2_extend.js"),
+            }
+            if (len(sources) != 1 or resources or plugin.get("loaderAPI") != 1 or
+                    plugin.get("enabled") is not True or plugin.get("requires") != {"loader": ">=0.13.2"} or
+                    set(plugin) - {"schema", "id", "name", "version", "loaderAPI", "requires",
+                                   "scriptModule", "enabled", "updateURL"} or
+                    modules.get(plugin["id"]) != (plugin["name"], plugin["scriptModule"]) or
+                    any(notice.name != "LICENSE.txt" for notice in notices)):
+                raise ValueError(f"Invalid script module in {folder}")
+            paths = {plugin["scriptModule"]}
+            if name_override is None:
+                name_override = plugin["name"].split()[0]
+        else:
+            if not libraries:
+                raise ValueError(f"Missing native libraries in {folder}")
+            paths = set(libraries.values())
         for binaries in helpers.values():
             paths.update(binaries)
         for name in paths:
@@ -37,7 +57,13 @@ def package(sources, out, notices=(), resources=None, name_override=None):
             if (relative.is_absolute() or ".." in relative.parts or "\\" in name or
                     relative.as_posix() != name or ":" in name or file.resolve() != file.absolute()
                     or not file.is_file() or name in files or name == "plugin.json"):
-                raise ValueError(f"Invalid or duplicate binary: {name}")
+                raise ValueError(f"Invalid or duplicate file: {name}")
+            if "scriptModule" in plugin:
+                if not 0 < file.stat().st_size <= 1024 * 1024:
+                    raise ValueError(f"Invalid script module size: {name}")
+                code = file.read_bytes().decode("ascii" if name.endswith(".js") else "utf-8")
+                if "\x00" in code:
+                    raise ValueError(f"Invalid script module: {name}")
             files[name] = file
     for file in notices:
         if file.name in files or file.name == "plugin.json":

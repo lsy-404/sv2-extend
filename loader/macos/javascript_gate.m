@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
-#include "build/javascript_bundle.h"
+extern const char *loader_javascript_module(void);
 extern const char *loader_script_call_json_for_runtime(const char*,size_t,int);
 #if defined(__arm64__)
 typedef int (*Encoder)(void*);
@@ -33,7 +33,7 @@ static int supported_encoder(void *context) {
     BOOL isCall=size==sizeof format-1 && !memcmp((void*)(string+0x20),format,sizeof format-1);
     BOOL isModule=size==sizeof moduleFormat-1 && !memcmp((void*)(string+0x20),moduleFormat,sizeof moduleFormat-1);
     if(!isCall && !isModule)return original(context);
-    const char *response=isModule?loaderJavaScriptModule:NULL;
+    const char *response=isModule?loader_javascript_module():NULL;
     memcpy(&tag,(void*)(bottom+16),4);memcpy(&string,(void*)(bottom+24),8);
     if(!isModule && tag==8 && string){memcpy(&size,(void*)(string+0x18),4);response=loader_script_call_json_for_runtime((const char*)(string+0x20),size,1);}
     if(!response)response="{\"ok\":false,\"error\":{\"code\":\"INVALID_NATIVE_CALL\"}}";

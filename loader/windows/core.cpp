@@ -48,6 +48,7 @@ namespace {
 DWORD main_thread;HWND dispatcher;loader_api_v1 api{};std::string executable,host_directory;fs::path root;json package_results=json::array();bool managed=false,app_container=false;
 std::vector<HMODULE> modules;
 std::unique_ptr<script_runtime::Service> script_service;
+std::string javascript_module;
 std::unique_ptr<voice_service::Service> native_voice;
 std::unique_ptr<export_service::Service> native_export;
 std::unique_ptr<profile_lease::Service> profile_operations;
@@ -447,7 +448,7 @@ void scan_packages(std::map<std::string,std::unique_ptr<Package>> &found,json &r
    std::ifstream stream(file);auto package=std::make_unique<Package>();package->definition=json::parse(stream,nullptr,false);package->folder=directory;
    auto invalid=package_model::parse(package->definition,package->manifest);
    if(!invalid.empty()){if(!package->manifest.id.empty())rejected.push_back({{"id",package->manifest.id},{"loaded",false},{"reason","manifest-"+invalid}});continue;}
-   if(!package->manifest.enabled||found.count(package->manifest.id))continue;
+   if(!package->manifest.enabled||!package->manifest.script_module.empty()||found.count(package->manifest.id))continue;
    auto id=package->manifest.id;found.emplace(id,std::move(package));
   }catch(const std::exception&){log_message("package-invalid");}
  }
@@ -567,6 +568,20 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
  api.listen_local_json=listen;api.stop_local_json=stop;api.host_data_directory=host_data;api.register_plugin_ui=register_package_ui;api.unregister_plugin_ui=native_panel::unregister_ui;api.update_plugin_ui=native_panel::update_ui;
  api.set_startup_network_guard=guard;api.get_startup_network_policy=policy;api.list_startup_network_guards=guards;api.acquire_profile_exclusive=acquire_profile;api.release_profile_exclusive=release_profile;api.get_profile_lease_state=lease_state;api.retire_host_web_renderers=retire_renderer;api.retire_host_web_contexts=retire_renderer;api.plugin_storage_write_scoped=storage_scoped;api.plugin_storage_read_scoped=storage_read;
  api.get_host_network_policy=network_policy;api.register_host_navigation_handler=windows_host_navigation::add;api.unregister_host_navigation_handler=windows_host_navigation::remove;if(managed)api.capabilities|=LOADER_CAP_NETWORK_POLICY_SWITCH|LOADER_CAP_STARTUP_NETWORK_GUARD|LOADER_CAP_HOST_NAVIGATION;
+ if(managed){
+  if(!plugin_install::apply_pending(root,*startup_network)){
+   log_message("plugin-pending-apply-failed");
+   native_panel::set_plugin_install_status(u8"有待安装插件未能完成。请检查安装队列、插件目录和启动联网保护。");
+  }
+  std::string source,version;
+  if(plugin_install::load_module(root,"opensv2.lua-extend",source,version)){
+   auto target=root/L"host-data"/L"Local"/L"SV2Extend"/L"EditorLua"/L"sv2_extend.lua";
+   if(plugin_install::publish_module(target,source)){lua_runtime.version=version;lua_runtime.source=u8"独立插件";}else log_message("lua-module-publish-failed");
+  }
+  if(plugin_install::load_module(root,"opensv2.javascript-extend",source,version)){
+   javascript_module=std::move(source);js_runtime.version=version;js_runtime.source=u8"独立插件";
+  }
+ }
  if(managed){editor_service=std::make_unique<editor_lua::Service>(&api);editor_gate_result=editor_gate::install(editor_service.get());if(editor_gate_result==LOADER_OK){auto entry=root/L"host-data"/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"scripts"/L"opensv2-loader-runtime.lua";editor_start_result=editor_autostart::install(editor_service.get(),entry.c_str());}}
  native_panel::set_categories_changed(category_sync);native_panel::set_open_category(native_category_registry::open_category);
  if(managed)native_panel::set_plugin_installer(choose_plugin_package);native_category_registry::set_scripts_callbacks(native_panel::scripts_update,native_panel::scripts_remove);
@@ -579,7 +594,7 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
  script_service=std::make_unique<script_runtime::Service>(&api);editor_gate::set_router(script_call);
  native_export=std::make_unique<export_service::Service>();native_export->available=managed&&editor_gate_result==LOADER_OK&&export_native::install(main_thread);
  native_voice=std::make_unique<voice_service::Service>(main_thread);if(managed)native_voice->installed=voice_adapter::install(main_thread)==0;
- lua_runtime.ready=editor_gate_result==LOADER_OK;if(managed)javascript_gate::install(editor_gate::call_json,loaderJavaScriptModule);js_runtime.ready=javascript_gate::ready();script_settings::register_runtime(lua_runtime,true);script_settings::register_runtime(js_runtime,false);
+ lua_runtime.ready=editor_gate_result==LOADER_OK;if(managed)javascript_gate::install(editor_gate::call_json,javascript_module.empty()?loaderJavaScriptModule:javascript_module.c_str());js_runtime.ready=javascript_gate::ready();script_settings::register_runtime(lua_runtime,true);script_settings::register_runtime(js_runtime,false);
  if (managed && editor_gate_result == LOADER_OK) {
   if (script_audio::install(register_provider, root/L"host-data") == LOADER_OK) {
    script_audio::owned_export = [](const fs::path &path, const BY_HANDLE_FILE_INFORMATION &file) {
@@ -595,13 +610,7 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
    };
   } else log_message("script-audio-unavailable");
  }
- if(managed){
-  if(!plugin_install::apply_pending(root,*startup_network)){
-   log_message("plugin-pending-apply-failed");
-   native_panel::set_plugin_install_status(u8"有待安装插件未能完成。请检查安装队列、插件目录和启动联网保护。");
-  }
-  if(!plugin_scripts::sync(root,root/L"host-data"))log_message("plugin-scripts-sync-failed");
- }
+ if(managed&&!plugin_scripts::sync(root,root/L"host-data"))log_message("plugin-scripts-sync-failed");
  load_packages();startup_receipt();log_message("windows-resident-ready");return 0;
 }
 extern "C" __declspec(dllexport) const loader_api_v1 *ExtendGetAPI(){return dispatcher?&api:nullptr;}

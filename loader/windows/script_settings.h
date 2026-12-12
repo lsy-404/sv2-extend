@@ -4,7 +4,7 @@
 #include "../../sdk/include/loader_api.h"
 namespace script_settings {
 using json=nlohmann::json;
-struct Runtime {const loader_api_v1 *api;const char *id;const char *title;const char *icon;bool ready;json values=json::object();};
+struct Runtime {const loader_api_v1 *api;const char *id;const char *title;const char *icon;bool ready;json values=json::object();std::string version="1.1",source="Loader 内置";};
 inline json fields(bool lua){
  json result=json::array({{{"key","enabled"},{"title",lua?"启用 Lua Extend":"启用 JS Extend"},{"type","boolean"},{"default",true}}});
  const char *items[][4]={
@@ -22,13 +22,14 @@ inline void changed(const char *body,void *owner){
  if(!event.is_object()||event.value("kind",std::string())!="settings"||!event.contains("settings")||!event["settings"].is_object())return;
  runtime.values=event["settings"];bool enabled=runtime.values.value("enabled",true),details=runtime.values.value("showDetails",false);
  json rows=json::array({{{"type","label"},{"text",!enabled?"扩展功能已停用":runtime.ready?"脚本扩展功能可用":"当前宿主的原生接口不可用"}}});
+ rows.push_back({{"type","label"},{"text",runtime.source+" · "+runtime.version}});
  if(details)rows.push_back({{"type","label"},{"text","在插件设置中可单独开关各个函数。"}});
  auto state=json{{"status",!enabled?"已停用":runtime.ready?"已启用":"当前宿主不可用"},{"sidebar",{{"title",runtime.title},{"rows",rows}}}}.dump();
  if(runtime.api->update_plugin_ui)runtime.api->update_plugin_ui(runtime.id,state.c_str(),owner);
 }
 inline int register_runtime(Runtime &runtime,bool lua){
  if(!runtime.api||!runtime.api->register_plugin_ui)return LOADER_ERR_NOT_SUPPORTED;
- auto descriptor=json{{"id",runtime.id},{"name",runtime.title},{"version","1.1"},{"icon",runtime.icon},{"status",runtime.ready?"已就绪":"当前宿主不可用"},{"sidebar",{{"title",runtime.title},{"rows",json::array({{{"type","label"},{"text",runtime.ready?"原生扩展接口可用":"原生扩展接口不可用"}}})}}},{"settings",fields(lua)}}.dump();
+ auto descriptor=json{{"id",runtime.id},{"name",runtime.title},{"version",runtime.version},{"icon",runtime.icon},{"status",runtime.ready?"已就绪":"当前宿主不可用"},{"sidebar",{{"title",runtime.title},{"rows",json::array({{{"type","label"},{"text",runtime.ready?"原生扩展接口可用":"原生扩展接口不可用"}} , {{"type","label"},{"text",runtime.source+" · "+runtime.version}}})}}},{"settings",fields(lua)}}.dump();
  return runtime.api->register_plugin_ui(descriptor.c_str(),changed,&runtime);
 }
 inline bool enabled(const Runtime &runtime,const std::string &key){auto it=runtime.values.find(key);return it==runtime.values.end()||!it->is_boolean()||it->get<bool>();}

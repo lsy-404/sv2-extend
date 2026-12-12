@@ -1,30 +1,23 @@
-# SV2 Extend 0.13.1
+# Extend 0.13.2
 
-SV2 Extend provides an in-process plugin Loader, realtime MCP, and Lua/JavaScript extensions for Synthesizer V Studio 2.
-
-- Managed host copy and configurable data profiles.
-- Dynamic plugin panels and per-plugin settings.
-- Realtime note pitch and pitchDelta curve editing.
-- Voicebank reading and selection, native WAV export and cancellation.
-- Local/online HTTP requests for Lua and JavaScript.
-- Versioned C plugin API and scoped plugin storage.
-
-## Changes in this release
-
-- Open the extracted Loader directly on macOS and Windows. Windows remembers the selected official host. Network control is optional until a plugin requests startup protection.
-- Choose **Extend → 安装或更新插件…** and select a single `.sve` file. The Loader chooses the local platform and applies queued installs at restart. Upgrades retain the previous package in the profile backup directory.
-- The SDK packages native libraries and Lua entry scripts into one file. The Loader registers menu entries for enabled packages on startup.
-
-## Platform status
-
-Install Synthesizer V Studio 2 Pro first. The supported host used in compatibility checks is SV2 2.3.0. Network transport coverage is documented in `docs/NETWORK-STATUS.md`.
+Install Synthesizer V Studio 2 Pro before opening the Loader. The same Loader runs public and separately distributed plugins.
 
 ## Downloads
 
-- **Extend-Loader-0.13.1-macOS.zip**. Extract `Extend Loader.app`, move it into `~/Applications`, then open it. Wait for the `Synthesizer V Studio 2 Pro` window and look for Extend in its right toolbar. Hold Option while opening the Loader to select an official installation in a different location. The universal app is ad-hoc signed and has not been notarized.
-- **Extend-Loader-0.13.1-Windows-x64.zip**. Extract the complete folder and open `ExtendLauncher.exe`. Approve the network helper if you need host network control.
-- **Extend-MCP-0.3.1.sve** for Windows. Select the downloaded `.sve` directly in Extend. Restart through the Loader. macOS includes MCP.
+| File | Use |
+| --- | --- |
+| `Extend-Loader-0.13.2-macOS.zip` | Extract and open `Extend Loader.app`. Hold Option on launch to select an installation in a different location. |
+| `Extend-Loader-0.13.2-Windows-x64.zip` | Extract the entire folder and open `ExtendLauncher.exe`. Host network control requires administrator approval. |
+| `Extend-Lua-1.2.0.sve` | Lua Extend, for the host Lua API |
+| `Extend-JS-1.2.0.sve` | JS Extend, for the host JavaScript API |
+| `Extend-MCP-0.3.1.sve` | MCP for Windows x64. The macOS Loader includes MCP. |
 
-See the [installation and launch instructions](https://github.com/lsy-404/sv2-extend#下载与启动) for first-launch troubleshooting.
+## Script modules
 
-License: GPL-3.0-only. Bundled JSON components retain their MIT notices.
+The Loader provides the built-in script APIs. Starting with 0.13.2 you can also install or update the two modules separately. Open **Extend → 安装或更新插件…**, select the desired `.sve` files one at a time, then quit the host and reopen it through Extend. Leave the plugin files packed.
+
+Each module uses the existing panel and keeps its permission settings. The panel shows the source and version in use. Module availability depends on the host's scripting support. The JavaScript adapter on macOS requires Apple Silicon.
+
+The universal macOS application uses an ad-hoc signature and has not been notarized. For host compatibility and launch details, see the [installation guide](https://github.com/lsy-404/sv2-extend#下载与启动).
+
+GPL-3.0-only. See the included third-party notices for component licenses.

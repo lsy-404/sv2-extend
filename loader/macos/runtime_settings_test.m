@@ -5,6 +5,8 @@ extern void loader_plugin_ui_register_runtimes(int,int);
 extern NSDictionary *loader_plugin_ui_call(NSString*,NSDictionary*);
 extern const char *loader_script_call_json_for_runtime(const char*,size_t,int);
 int loader_javascript_gate_ready(void){return 1;}
+NSDictionary *loader_audio_call(NSString *m,NSDictionary *a){(void)m;(void)a;abort();}
+const char *loader_plugin_script_call(NSString *plugin,const char *method,const char *args){(void)plugin;(void)method;(void)args;abort();}
 NSDictionary *loader_export_call(NSString *m,NSDictionary *a){(void)m;(void)a;return @{@"ok":@YES};}
 NSDictionary *loader_voice_call(NSString *m,NSDictionary *a){(void)m;(void)a;return @{@"ok":@YES};}
 NSDictionary *loader_lua_editor_call(NSString *m,NSDictionary *a){(void)m;(void)a;return @{@"ok":@YES};}

@@ -123,11 +123,18 @@ func installLuaResources(_ root: URL, assets: URL, hostData: URL? = nil) throws 
         try data.write(to: target, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
     }
-    for name in luaResourceNames { try install(Data(contentsOf: assets.appendingPathComponent("Lua/\(name)")), to: directory.appendingPathComponent(name)) }
+    for name in luaResourceNames {
+        let file = directory.appendingPathComponent(name)
+        if name == "sv2_extend.lua", fm.fileExists(atPath: file.path) { continue }
+        try install(Data(contentsOf: assets.appendingPathComponent("Lua/\(name)")), to: file)
+    }
     let jsDirectory = root.appendingPathComponent("plugins/javascript-extend/js")
     guard child(canonical(jsDirectory.path), of: root) else { throw LoaderError(message: "JavaScript extension directory resolves outside the Loader data folder.") }
     try fm.createDirectory(at: jsDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try install(Data(contentsOf: assets.appendingPathComponent("JavaScript/sv2_extend.js")), to: jsDirectory.appendingPathComponent("sv2_extend.js"))
+    let jsFile = jsDirectory.appendingPathComponent("sv2_extend.js")
+    if !fm.fileExists(atPath: jsFile.path) {
+        try install(Data(contentsOf: assets.appendingPathComponent("JavaScript/sv2_extend.js")), to: jsFile)
+    }
     let scripts = (hostData ?? originalData).appendingPathComponent("scripts")
     try fm.createDirectory(at: scripts, withIntermediateDirectories: true)
     let target = scripts.appendingPathComponent("OpenSV2LoaderRuntime.lua")

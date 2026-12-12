@@ -109,6 +109,12 @@ inline bool id_allowed(const std::string &id) {
  return true;
 }
 
+inline bool module_content(const unsigned char *data, size_t size, bool javascript) {
+ if (!size || size > 1024 * 1024 || std::find(data, data + size, 0) != data + size) return false;
+ if (javascript && std::any_of(data, data + size, [](unsigned char c) { return c >= 128; })) return false;
+ return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, reinterpret_cast<const char *>(data), int(size), nullptr, 0) > 0;
+}
+
 inline bool pe64(const unsigned char *data, size_t size, bool library) {
  if (size < sizeof(IMAGE_DOS_HEADER) || sve_archive::u16(data) != IMAGE_DOS_SIGNATURE) return false;
  size_t offset = sve_archive::u32(data + offsetof(IMAGE_DOS_HEADER, e_lfanew));
@@ -147,10 +153,21 @@ struct Package {
   if (!entry || entry->size > manifest_limit) return false;
   auto start = bytes.data() + entry->offset;
   definition = json::parse(start, start + entry->size, nullptr, false);
-  if (!package_model::parse(definition, manifest).empty() || !id_allowed(manifest.id) || !manifest.native ||
+  if (!package_model::parse(definition, manifest).empty() || (manifest.script_module.empty() && !id_allowed(manifest.id)) ||
       !definition.contains("name") || !definition.contains("version") ||
       !package_model::satisfies(manifest.loader, package_model::loader_version) ||
       (definition.contains("loaderAPI") && (!definition["loaderAPI"].is_number_integer() || definition["loaderAPI"] != 1))) return false;
+  if (!manifest.script_module.empty()) {
+   if (!manifest.enabled) return false;
+   auto module = file(sve_archive::relative_path(manifest.script_module));
+   if (!module || !module_content(bytes.data() + module->offset, module->size, manifest.id == "opensv2.javascript-extend")) return false;
+   for (const auto &item : entries) {
+    if (item.directory ? (manifest.id != "opensv2.lua-extend" || item.path != L"lua") :
+        (item.path != L"plugin.json" && item.path != L"LICENSE.txt" && item.path != module->path)) return false;
+   }
+   return true;
+  }
+  if (!manifest.native) return false;
   const auto &libraries = definition["nativeLibraries"];
   if (!libraries.is_object() || !libraries.contains(platform) || !executable(libraries[platform], L".dll", true)) return false;
   if (definition.contains("nativeHelpers")) {
@@ -179,6 +196,55 @@ struct Package {
  }
 };
 
+inline bool installed_module(const fs::path &folder, const package_model::Manifest &manifest, std::string &source) {
+ try {
+  if (manifest.script_module.empty() || !package_model::satisfies(manifest.loader, package_model::loader_version)) return false;
+  auto held = directory(folder); if (!held) return false;
+  bool lua = manifest.id == "opensv2.lua-extend", found = false;
+  for (const auto &item : fs::directory_iterator(folder)) {
+   auto name = item.path().filename().wstring();
+   if (name == L"plugin.json" || name == L"LICENSE.txt") {
+    std::vector<unsigned char> contents;
+    if (!read_file(item.path(), name == L"plugin.json" ? manifest_limit : sve_archive::file_limit, contents)) return false;
+   } else if (lua && name == L"lua") {
+    auto sub = directory(item.path()); if (!sub) return false;
+    for (const auto &child : fs::directory_iterator(item.path())) {
+     if (child.path().filename() != L"sv2_extend.lua" || found) return false;
+     std::vector<unsigned char> contents;
+     if (!read_file(child.path(), 1024 * 1024, contents) || !module_content(contents.data(), contents.size(), false)) return false;
+     source.assign(contents.begin(), contents.end()); found = true;
+    }
+   } else if (!lua && name == L"sv2_extend.js" && !found) {
+    std::vector<unsigned char> contents;
+    if (!read_file(item.path(), 1024 * 1024, contents) || !module_content(contents.data(), contents.size(), true)) return false;
+    source.assign(contents.begin(), contents.end()); found = true;
+   } else return false;
+  }
+  return found;
+ } catch (const std::exception &) { return false; }
+}
+
+inline bool load_module(const fs::path &root, const char *id, std::string &source, std::string &version) {
+ auto plugins = root / L"plugins"; auto held = directory(plugins);
+ if (!held) return false;
+ auto folder = plugins / fs::u8path(id); auto definition = read_json(folder / L"plugin.json", manifest_limit);
+ package_model::Manifest manifest;
+ if (!package_model::parse(definition, manifest).empty() || manifest.id != id || !manifest.enabled || !installed_module(folder, manifest, source)) return false;
+ version = manifest.version; return true;
+}
+
+inline bool publish_module(const fs::path &target, const std::string &source) {
+ auto parent = directory(target.parent_path()); if (!parent) return false;
+ std::vector<unsigned char> previous;
+ if (!read_file(target, 1024 * 1024, previous)) return false;
+ if (source.size() == previous.size() && !memcmp(source.data(), previous.data(), source.size())) return true;
+ auto temp = target.parent_path() / fs::u8path(".sv2-module-" + random_tag());
+ if (!write_file(temp, source.data(), source.size())) return false;
+ bool ok = MoveFileExW(native_path(temp).c_str(), native_path(target).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+ if (!ok) DeleteFileW(native_path(temp).c_str());
+ return ok;
+}
+
 struct Installed {
  json definition = nullptr;
  size_t count = 0;
@@ -200,6 +266,8 @@ inline Installed installed(const fs::path &plugins, const std::string &id) {
   bool valid = package_model::parse(definition, info).empty();
   if (valid) ++result.count;
   if (!named && (!valid || !sve_archive::equal(fs::u8path(info.id).native(), expected))) continue;
+  std::string source;
+  if (valid && !info.script_module.empty() && !installed_module(item.path(), info, source)) valid = false;
   if (!valid || info.id != id || name != expected || !result.definition.is_null()) { result.valid = false; return result; }
   result.definition = std::move(definition);
  }
@@ -232,7 +300,7 @@ struct Intent {
   if (previous.is_null()) return true;
   package_model::Manifest old;
   package_model::Version old_version, new_version;
-  return package_model::parse(previous, old).empty() && old.id == package.manifest.id && old.native &&
+  return package_model::parse(previous, old).empty() && old.id == package.manifest.id && old.native == package.manifest.native && old.script_module == package.manifest.script_module &&
          package_model::parse_version(old.version, old_version) && package_model::parse_version(package.manifest.version, new_version) && old_version < new_version;
  }
  fs::path backup(const fs::path &root) const { return root / L"plugin-backups" / fs::u8path(package.manifest.id + "-" + tag); }
@@ -252,7 +320,7 @@ inline const char *queue(const fs::path &root, Package &package) {
  if (old.definition.is_object()) {
   package_model::Manifest info;
   package_model::Version old_version, new_version;
-  if (!package_model::parse(old.definition, info).empty() || !info.native) return "conflict";
+  if (!package_model::parse(old.definition, info).empty() || info.native != package.manifest.native || info.script_module != package.manifest.script_module) return "conflict";
   if (!package_model::parse_version(info.version, old_version) || !package_model::parse_version(package.manifest.version, new_version) ||
       !(old_version < new_version)) return "version";
  } else {

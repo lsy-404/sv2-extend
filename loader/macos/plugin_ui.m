@@ -118,6 +118,16 @@ NSDictionary *loader_plugin_ui_call(NSString *method,NSDictionary *args){
  if([method isEqual:@"ui.set_setting"]||[method isEqual:@"ui.set_settings"])notify(plugin,@{@"kind":@"settings",@"settings":values(plugin)});
  return success(snapshot());
 }
+static NSMutableDictionary<NSString *,NSString *> *moduleVersions;
+void loader_plugin_ui_set_module_version(NSString *identifier,NSString *version){
+ if(!moduleVersions)moduleVersions=[NSMutableDictionary dictionary];
+ moduleVersions[identifier]=version;
+}
+static NSDictionary *runtimeSource(NSString *identifier){
+ NSString *version=moduleVersions[identifier];
+ NSString *label=version?[@"独立插件 · " stringByAppendingString:version]:@"Loader 内置 · 1.1";
+ return @{@"type":@"label",@"text":label};
+}
 static BOOL luaRuntimeReady,jsRuntimeReady;
 static void runtimeChanged(const char *body,void *owner){
  id event=decode(body);if(![event[@"kind"] isEqual:@"settings"])return;
@@ -125,6 +135,7 @@ static void runtimeChanged(const char *body,void *owner){
  BOOL active=[event[@"settings"][@"enabled"] boolValue];
  BOOL ready=[identifier containsString:@"javascript"]?jsRuntimeReady:luaRuntimeReady;
  NSMutableArray *rows=[NSMutableArray arrayWithObject:@{@"type":@"label",@"text":!active?@"扩展功能已停用":(ready?@"脚本扩展功能可用":@"当前宿主的原生接口不可用")}];
+ [rows addObject:runtimeSource(identifier)];
  if(details)[rows addObject:@{@"type":@"label",@"text":@"在插件设置中可单独开关各个函数。"}];
  NSString *title=[identifier containsString:@"javascript"]?@"JS Extend":@"Lua Extend";
  NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"status":!active?@"已停用":ready?@"已启用":@"当前宿主不可用",@"sidebar":@{@"title":title,@"rows":rows}} options:0 error:NULL];NSString *text=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];loader_update_plugin_ui((const char*)owner,text.UTF8String,owner);
@@ -143,7 +154,7 @@ void loader_plugin_ui_register_runtimes(int luaReady,int jsReady){
    @[@"http.start",@"发起本地或在线请求",@"HTTP 请求",@"http"],@[@"http.status",@"查询请求结果",@"HTTP 请求",@"http"],@[@"http.cancel",@"取消请求",@"HTTP 请求",@"http"]];
   for(NSArray *field in functions)[fields addObject:@{@"key":field[0],@"title":field[1],@"detail":field[0],@"section":field[2],@"legacyGroup":field[3],@"type":@"boolean",@"default":@YES}];
   [fields addObject:@{@"key":@"showDetails",@"title":@"显示运行详情",@"type":@"boolean",@"default":@NO}];
-  NSDictionary *d=@{@"id":identifier,@"name":title,@"version":@"1.1",@"icon":@(lua?OPENSV2_ICON_LUA:OPENSV2_ICON_JAVASCRIPT),@"status":ready?@"已就绪":@"当前宿主不可用",@"sidebar":@{@"title":title,@"rows":@[@{@"type":@"label",@"text":ready?@"原生扩展接口可用":@"原生扩展接口不可用"}]},@"settings":fields};
+  NSDictionary *d=@{@"id":identifier,@"name":title,@"version":moduleVersions[identifier]?:@"1.1",@"icon":@(lua?OPENSV2_ICON_LUA:OPENSV2_ICON_JAVASCRIPT),@"status":ready?@"已就绪":@"当前宿主不可用",@"sidebar":@{@"title":title,@"rows":@[@{@"type":@"label",@"text":ready?@"原生扩展接口可用":@"原生扩展接口不可用"},runtimeSource(identifier)]},@"settings":fields};
   NSData *data=[NSJSONSerialization dataWithJSONObject:d options:0 error:NULL];NSString *text=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];loader_register_plugin_ui(text.UTF8String,runtimeChanged,(void*)context);
  }
 }

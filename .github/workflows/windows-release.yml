@@ -35,7 +35,7 @@ jobs:
           }
           ./loader/windows/smoke.ps1 -BuildDirectory "$env:RUNNER_TEMP\extend-build"
 
-      - name: Package the portable Loader and the MCP plugin
+      - name: Package the portable Loader and public plugins
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -59,6 +59,10 @@ jobs:
           Compress-Archive -LiteralPath $app -DestinationPath "$output/Extend-Loader-$env:RELEASE_VERSION-Windows-x64.zip"
           python sdk/package_sve.py --out $output --notice "$app/LICENSE.txt" --notice "$app/THIRD-PARTY-NOTICES.txt" "$build/plugins/sv2.mcp"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($plugin in 'lua-extend', 'javascript-extend') {
+            python sdk/package_sve.py --out $output --notice "$app/LICENSE.txt" "plugins/$plugin"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -6,7 +6,7 @@ Lua 与 JS 各有独立的函数开关，包括工程声库清单。MCP 工具�
 
 ## 独立插件包
 
-一个 `.sve` 文件对应一个原生插件，可以包含多个平台的原生库。包采用 ZIP 的存储模式（ZIP_STORED），根目录包含 `plugin.json`。清单中的 `nativeLibraries` 和 `nativeHelpers` 按平台选取。需要在 Windows 首次启用前阻止宿主联网的插件可以在 `startupGuard` 中声明 `windows-x86_64` 对应的保护名称。原生插件以当前用户权限在宿主内运行，请只安装可信来源的文件。
+一个 `.sve` 文件对应一个原生插件或脚本模块。原生插件可以包含多个平台的原生库。包采用 ZIP 的存储模式（ZIP_STORED），根目录包含 `plugin.json`。清单中的 `nativeLibraries` 和 `nativeHelpers` 按平台选取。需要在 Windows 首次启用前阻止宿主联网的插件可以在 `startupGuard` 中声明 `windows-x86_64` 对应的保护名称。原生插件以当前用户权限在宿主内运行，请只安装可信来源的文件。
 
 macOS 的“从链接安装”接受 HTTPS 发布信息 JSON。
 
@@ -21,7 +21,7 @@ macOS 的“从链接安装”接受 HTTPS 发布信息 JSON。
 }
 ```
 
-首次通过链接安装会记录发布信息地址；也可在包的 `plugin.json` 中提供 `updateURL`。更新检查只读取配置的独立插件来源。没有来源时会明确提示，不会声称全部为最新版。MCP、Lua、JS 内置适配随 Loader 更新，不接受独立包覆盖。
+首次通过链接安装会记录发布信息地址；也可在包的 `plugin.json` 中提供 `updateURL`。更新检查只读取配置的独立插件来源。没有来源时会明确提示，不会声称全部为最新版。macOS 的 MCP 随 Loader 更新。
 
 两个平台均在宿主内读取本地包，最多 256 项、总包不超过 64 MiB。拒绝目录越界、链接、重复路径和不匹配的本机架构。macOS 的解包总量上限为 128 MiB。版本支持一至三段非负整数。
 
@@ -33,7 +33,27 @@ macOS 删除独立插件先排入队列，重启前可以取消；重启后将�
 
 Windows 从受管宿主的 Extend 面板安装本地包。更新时核对已确认的归档和旧版清单。启动保护无法应用时不会启用依赖它的版本。macOS 的链接更新和移除仅在对应菜单中提供。
 
-## 打包脚本入口
+## Lua Extend 和 JS Extend
+
+Loader 0.13.2 起可分别安装 `Extend-Lua-1.2.0.sve` 和 `Extend-JS-1.2.0.sve`。面板下方显示当前使用的“Loader 内置”或“独立插件”和版本。两个模块沿用原有脚本调用方式、联网控制和函数开关。安装后退出所有使用该配置的宿主，再从 Loader 打开。
+
+在 macOS 的 Extend 面板中，关闭“使用独立模块”或选择“移除独立模块”，重启后使用 Loader 内置版。“启用插件”控制当前脚本接口是否可用。
+
+| 模块 | 插件 ID | `scriptModule` 文件 |
+| --- | --- | --- |
+| Lua Extend | `opensv2.lua-extend` | `lua/sv2_extend.lua` |
+| JS Extend | `opensv2.javascript-extend` | `sv2_extend.js` |
+
+模块包使用仓库中各自的 `plugin.json` 和单个脚本文件，可以附带 `LICENSE.txt`。脚本须为非空 UTF-8 文本，最大 1 MiB。JavaScript 模块须使用 ASCII。Loader 提供 Lua 的 JSON 库和内置编辑器服务。两个模块 ID 禁止声明原生库或其他入口。
+
+在仓库根目录构建两份插件包。
+
+```sh
+python3 sdk/package_sve.py --out dist plugins/lua-extend
+python3 sdk/package_sve.py --out dist plugins/javascript-extend
+```
+
+## 原生插件的脚本入口
 
 使用 `python3 sdk/package_sve.py --out dist --resources resources macos windows` 合并平台目录，各目录须提供同一插件的清单及其声明的文件。默认输出 `Extend-<插件名>-<版本>.sve`。可用 `--name` 指定简短文件名。
 

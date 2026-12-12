@@ -24,6 +24,7 @@ extern void loader_plugin_ui_register_runtimes(int,int);
 extern int loader_host_data_install_from_environment(void);
 extern const char *loader_host_data_directory(void);
 extern void loader_apply_pending_plugin_updates(void);
+extern void loader_activate_script_modules(void);
 extern void loader_install_plugin_scripts(const char *);
 extern int loader_lua_call_gate_install(void);
 extern int loader_javascript_gate_install(void);
@@ -132,6 +133,7 @@ __attribute__((constructor)) static void load_probe(void) {
     // Package transactions must finish before their code can be retained by an
     // early entry. Normal initialization never swaps an already mapped module.
     loader_apply_pending_plugin_updates();
+    loader_activate_script_modules();
     loader_install_plugin_scripts(bootstrapApi.host_data_directory);
     if(loader_bootstrap_plugin_packages(&bootstrapApi)!=LOADER_OK){fputs("PLUGIN_BOOTSTRAP host-initialization-refused=1\n",stderr);_exit(78);}
     log_message("constructor-entered");

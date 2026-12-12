@@ -3,12 +3,16 @@ set -eu
 export MACOSX_DEPLOYMENT_TARGET=13.0
 cd "$(dirname "$0")"
 mkdir -p build
-python3 - <<'PYJS'
+python3 - <<'PY'
 from pathlib import Path
 import json
-source=Path('../../plugins/javascript-extend/sv2_extend.js').read_text()
-Path('build/javascript_bundle.h').write_text('static const char *loaderJavaScriptModule='+json.dumps(source)+';\n')
-PYJS
+plugins = Path('../../plugins')
+lua = (plugins / 'lua-extend/lua/sv2_extend.lua').read_text(encoding='utf-8')
+js = (plugins / 'javascript-extend/sv2_extend.js').read_text(encoding='ascii')
+Path('build/script_bundle.h').write_text(
+    'static const char bundledLua[]=' + json.dumps(lua) + ';\n'
+    'static const char bundledJS[]=' + json.dumps(js) + ';\n')
+PY
 # Swift object lifecycle adapter stays inside the same resident core dylib.
 for loader_arch in arm64 x86_64; do
     xcrun swiftc -emit-object -parse-as-library -target "$loader_arch-apple-macos13.0" -import-objc-header swift_network_gate.h swift_network_gate.swift -o "build/swift-network-$loader_arch.o"
@@ -17,7 +21,7 @@ xcrun lipo -create build/swift-network-arm64.o build/swift-network-x86_64.o -out
 loader_sdk="$(xcrun --show-sdk-path)"
 loader_swift_lib="$(dirname "$(xcrun --find swiftc)")/../lib/swift/macosx"
 # Production builds intentionally exclude the superseded /dev/fd editor experiment.
-xcrun clang -arch arm64 -arch x86_64 -dynamiclib -fobjc-arc -Wall -Wextra -Werror build/swift-network.o swift_network_trampoline.S probe.c host_navigation.m startup_policy.m network_gate.m http_access.m resident_http.m urlsession_callbacks.m plugin_storage.m socket_gate.c network_framework_gate.m webkit_gate.m webkit_rtc_gate.m web_content_retirement.m web_store_registry.m website_data_namespace.m host_data_namespace.m editor_api.m plugin_ui.m plugin_packages.m plugin_manager.m native_panel.mm extend_category.mm local_json_server.m lua_call_gate.m lua_editor_service.m lua_capability_service.m lua_editor_autostart.m http_capability.m javascript_gate.m voice_return_trampoline.S voice_host_adapter.mm voice_catalog_native.mm export_host_adapter.mm audio_host_adapter.mm -framework Foundation -framework AppKit -framework WebKit -framework Network -framework UniformTypeIdentifiers -larchive -lcurl -lc++ -L "$loader_sdk/usr/lib/swift" -L "$loader_swift_lib" -Wl,-rpath,/usr/lib/swift -o build/loader-probe.dylib
+xcrun clang -arch arm64 -arch x86_64 -dynamiclib -fobjc-arc -Wall -Wextra -Werror build/swift-network.o swift_network_trampoline.S probe.c host_navigation.m startup_policy.m network_gate.m http_access.m resident_http.m urlsession_callbacks.m plugin_storage.m socket_gate.c network_framework_gate.m webkit_gate.m webkit_rtc_gate.m web_content_retirement.m web_store_registry.m website_data_namespace.m host_data_namespace.m editor_api.m plugin_ui.m plugin_packages.m plugin_manager.m script_modules.m native_panel.mm extend_category.mm local_json_server.m lua_call_gate.m lua_editor_service.m lua_capability_service.m lua_editor_autostart.m http_capability.m javascript_gate.m voice_return_trampoline.S voice_host_adapter.mm voice_catalog_native.mm export_host_adapter.mm audio_host_adapter.mm -framework Foundation -framework AppKit -framework WebKit -framework Network -framework UniformTypeIdentifiers -larchive -lcurl -lc++ -L "$loader_sdk/usr/lib/swift" -L "$loader_swift_lib" -Wl,-rpath,/usr/lib/swift -o build/loader-probe.dylib
 # Replace atomically: never truncate a dylib mapped by a running research host.
 mv build/loader-probe.dylib loader-probe.dylib
 xcrun clang -arch arm64 -arch x86_64 -dynamiclib -fobjc-arc -Wall -Wextra -Werror network_plugin.m -framework Foundation -framework AppKit -o build/network-plugin.dylib

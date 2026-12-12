@@ -12,7 +12,7 @@
 
 namespace package_model {
 using json=nlohmann::json;
-constexpr const char *loader_version="0.13.1";
+constexpr const char *loader_version="0.13.2";
 
 struct Version{std::array<unsigned long long,3> parts{};bool operator<(const Version &other)const{return parts<other.parts;}bool operator==(const Version &other)const{return parts==other.parts;}};
 inline bool parse_version(const std::string &text,Version &out){
@@ -77,7 +77,7 @@ struct Tool{std::string name,method;json description,inputSchema;Call call;};
 // A menu is at most two levels: actions, or titled groups of actions.
 struct MenuItem{std::string id,title;bool group=false;Call call;};
 struct Manifest{
- std::string id,name,version,loader="*",main,update_url,icon,active_icon;bool enabled=true,native=false,panel=false,match_icon_colors=true;
+ std::string id,name,version,loader="*",main,script_module,update_url,icon,active_icon;bool enabled=true,native=false,panel=false,match_icon_colors=true;
  std::map<std::string,std::string> capabilities,packages;std::vector<std::string> permissions,methods;std::vector<Tool> tools;std::vector<MenuItem> menu;
  bool permits(const std::string &key)const{for(const auto &entry:permissions)if(entry==key)return true;return false;}
 };
@@ -108,7 +108,7 @@ inline std::string parse(const json &definition,Manifest &out){
  if(definition.contains("enabled")){if(!definition["enabled"].is_boolean())return "enabled";out.enabled=definition["enabled"].get<bool>();}
  out.native=definition.contains("nativeLibraries");
  bool declarative=definition.contains("permissions")||definition.contains("contributes")||definition.contains("main");
- if(!out.native&&!declarative)return "empty";
+ if(!out.native&&!declarative&&!definition.contains("scriptModule"))return "empty";
  if(definition.contains("name")){if(!text(definition["name"],128))return "name";out.name=definition["name"].get<std::string>();}
  if(definition.contains("version")){Version parsed;if(!definition["version"].is_string()||!parse_version(definition["version"].get<std::string>(),parsed))return "version";out.version=definition["version"].get<std::string>();}
  if(declarative&&(out.name.empty()||out.version.empty()))return "metadata";
@@ -119,6 +119,19 @@ inline std::string parse(const json &definition,Manifest &out){
   if(required.contains("capabilities")&&!ranges(required["capabilities"],out.capabilities,32))return "requires";
   if(required.contains("packages")&&(!ranges(required["packages"],out.packages,16)||out.packages.count(out.id)))return "requires";
  }
+ if(definition.contains("scriptModule")){
+  if(!keys_within(definition,{"schema","loaderAPI","id","name","scriptModule","version","enabled","requires","updateURL"})||
+     !definition.contains("loaderAPI")||!definition["loaderAPI"].is_number_integer()||definition["loaderAPI"]!=1||
+     !definition.contains("version")||!definition.contains("enabled")||!definition.contains("requires")||definition["requires"].size()!=1||
+     !definition["requires"].contains("loader")||out.loader!=">=0.13.2"||!text(definition["scriptModule"],128))return "scriptModule";
+  out.script_module=definition["scriptModule"].get<std::string>();
+  bool lua=out.id=="opensv2.lua-extend"&&out.name=="Lua Extend"&&out.script_module=="lua/sv2_extend.lua";
+  bool js=out.id=="opensv2.javascript-extend"&&out.name=="JS Extend"&&out.script_module=="sv2_extend.js";
+  if(!lua&&!js)return "scriptModule";
+  if(definition.contains("updateURL")&&(!text(definition["updateURL"],2048)||definition["updateURL"].get_ref<const std::string&>().rfind("https://",0)!=0))return "update";
+  return "";
+ }
+ if(out.id=="opensv2.lua-extend"||out.id=="opensv2.javascript-extend")return "reserved";
  if(definition.contains("permissions")){
   // Each entry is a grantable capability or "package.<id>" for a required package.
   const auto &list=definition["permissions"];if(out.native||!list.is_array()||list.size()>32)return "permissions";
