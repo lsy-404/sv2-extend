@@ -1,6 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <commdlg.h>
+#include <sddl.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <filesystem>
@@ -12,6 +15,8 @@
 #include "managed_host.h"
 #include "transient_layout.h"
 #include "startup_policy.h"
+#include "plugin_install.h"
+#include "portable_network.h"
 #include "network_control.h"
 namespace fs=std::filesystem;
 struct Handle{HANDLE h=nullptr;~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}};
@@ -19,7 +24,7 @@ static bool contains_path(const fs::path &parent,const fs::path &child){auto p=p
 static std::wstring quoted(const std::wstring &s){std::wstring result=L"\"";unsigned slashes=0;for(wchar_t c:s){if(c==L'\\'){slashes++;continue;}if(c==L'\"')result.append(slashes*2+1,L'\\');else result.append(slashes,L'\\');slashes=0;result+=c;}result.append(slashes*2,L'\\');return result+L'\"';}
 static bool full_trust(){Handle token;if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.h))return false;DWORD app=0,size=0;return GetTokenInformation(token.h,TokenIsAppContainer,&app,sizeof app,&size)&&size==sizeof app&&!app;}
 static bool pe64(const fs::path &path){Handle file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};if(file.h==INVALID_HANDLE_VALUE)return false;Handle map{CreateFileMappingW(file.h,nullptr,PAGE_READONLY,0,0,nullptr)};if(!map.h)return false;auto base=(const BYTE*)MapViewOfFile(map.h,FILE_MAP_READ,0,0,0);if(!base)return false;LARGE_INTEGER size{};GetFileSizeEx(file.h,&size);bool valid=false;if(size.QuadPart>0&&uint64_t(size.QuadPart)>sizeof(IMAGE_DOS_HEADER)){auto dos=(const IMAGE_DOS_HEADER*)base;if(dos->e_magic==IMAGE_DOS_SIGNATURE&&dos->e_lfanew>0&&uint64_t(dos->e_lfanew)+sizeof(IMAGE_NT_HEADERS64)<=uint64_t(size.QuadPart)){auto nt=(const IMAGE_NT_HEADERS64*)(base+dos->e_lfanew);valid=nt->Signature==IMAGE_NT_SIGNATURE&&nt->FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64&&nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR64_MAGIC;}}UnmapViewOfFile(base);return valid;}
-static int launch(int argc,wchar_t **argv){
+static int launch(int argc,wchar_t **argv,bool portable=false){
  bool fixture=argc>=4&&std::wstring(argv[1])==L"--fixture";
  bool prepare=(argc==4||argc==6)&&std::wstring(argv[1])==L"--prepare-host";
  bool official=prepare||(argc>=4&&(std::wstring(argv[1])==L"--host"||std::wstring(argv[1])==L"--host-clean"));
@@ -33,13 +38,16 @@ static int launch(int argc,wchar_t **argv){
  fs::path core=fs::canonical(fs::path(module).parent_path()/L"ExtendCore.dll");
  auto filename=host.filename().wstring();for(auto &c:filename)c=towlower(c);if(fixture&&(filename.find(L"synthv")!=std::wstring::npos||filename.find(L"synthesizer")!=std::wstring::npos))return 78;
  if(official&&filename!=L"synthv-studio.exe")return 78;
- managed_host::State host_state;
+ managed_host::State host_state;bool portable_network_ready=false;
  if(managed){auto relative=profile.lexically_relative(host.parent_path());if(!relative.empty()&&*relative.begin()!=L"..")return 78;host_state.prepare(host,profile,core,official,clean);if(official&&!clean&&!prepare)transient_layout::retire(host_state.data/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"settings"/L"settings.xml",profile);host=host_state.host;}
  if(!pe64(host)||!pe64(core)||core.wstring().size()>16000)return 65;
  windows_network::State startup_network_state;
  if(managed){
   if(!plugin_storage::install(profile))return 79;startup_policy::Service policy(GetCurrentThreadId());loader_startup_network_state_v1 state{LOADER_ABI_V1,sizeof state,0,0,0,0,0};
+  if(!prepare&&!plugin_install::prepare_startup(profile,policy))return 79;
   if(policy.state(&state)!=LOADER_OK)return 79;
+  if(portable)portable_network_ready=portable_network::prepare(profile,state.requested_blocked!=0);
+  if(portable&&!portable_network_ready&&state.requested_blocked)return 80;
   if(prepare){
    if(argc==4)return 0;
    auto owner=fs::path(argv[4]).u8string(),guard=fs::path(argv[5]).u8string();
@@ -49,10 +57,10 @@ static int launch(int argc,wchar_t **argv){
   bool needs_change=state.requested_blocked!=0;
   if(!needs_change&&!network.adopt(false))needs_change=network.adopt(true);
   if(needs_change){
-   if(!network.request(state.requested_blocked!=0))return 79;
+   if(!network.request(state.requested_blocked!=0))return portable&&state.requested_blocked?80:79;
    const ULONGLONG end=GetTickCount64()+40000;windows_network::State value;
    do{value=network.state();if(!value.pending)break;Sleep(20);}while(GetTickCount64()<end);
-   if(value.pending||value.error||!value.policy_applied||value.applied_blocked!=(state.requested_blocked!=0))return 79;
+   if(value.pending||value.error||!value.policy_applied||value.applied_blocked!=(state.requested_blocked!=0))return portable&&state.requested_blocked?80:79;
   }
   startup_network_state=network.state();
  }
@@ -89,7 +97,43 @@ static int launch(int argc,wchar_t **argv){
  return fail(74);
  }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 75;}
 }
+static bool portable_root(const fs::path &root){
+ DWORD attributes=GetFileAttributesW(root.c_str());
+ if(attributes!=INVALID_FILE_ATTRIBUTES)return (attributes&FILE_ATTRIBUTE_DIRECTORY)&&!(attributes&FILE_ATTRIBUTE_REPARSE_POINT);
+ if(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND)return false;
+ auto sid=portable_network::current_sid();if(sid.empty())return false;
+ std::wstring descriptor=L"D:P(A;OICI;FA;;;"+sid+L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+ PSECURITY_DESCRIPTOR security=nullptr;if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(descriptor.c_str(),SDDL_REVISION_1,&security,nullptr))return false;
+ SECURITY_ATTRIBUTES options{sizeof options,security,FALSE};BOOL created=CreateDirectoryW(root.c_str(),&options);DWORD error=created?ERROR_SUCCESS:GetLastError();LocalFree(security);
+ if(!created&&error!=ERROR_ALREADY_EXISTS)return false;
+ attributes=GetFileAttributesW(root.c_str());return attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY)&&!(attributes&FILE_ATTRIBUTE_REPARSE_POINT);
+}
+static int launch_portable(){
+ wchar_t local_data[MAX_PATH];if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA|CSIDL_FLAG_CREATE,nullptr,SHGFP_TYPE_CURRENT,local_data)))return 65;
+ fs::path root=fs::path(local_data)/L"SV2Extend";if(!portable_root(root))return 65;
+ wchar_t saved[32768]{};DWORD saved_size=sizeof saved;fs::path host;
+ if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\SV2Extend",L"OfficialHost",RRF_RT_REG_SZ,nullptr,saved,&saved_size)==ERROR_SUCCESS)host=saved;
+ std::error_code host_error;
+ if(host.empty()||!fs::is_regular_file(host,host_error)){
+  wchar_t program_files[MAX_PATH];if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROGRAM_FILES,nullptr,SHGFP_TYPE_CURRENT,program_files)))host=fs::path(program_files)/L"Synthesizer V Studio 2 Pro"/L"synthv-studio.exe";
+ }
+ if(host.empty()||!fs::is_regular_file(host,host_error)){
+  HMODULE dialog=LoadLibraryExW(L"comdlg32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!dialog)return 65;
+  using OpenFile=BOOL (WINAPI *)(LPOPENFILENAMEW);auto open_file=reinterpret_cast<OpenFile>(GetProcAddress(dialog,"GetOpenFileNameW"));
+  wchar_t selected[32768]=L"synthv-studio.exe";OPENFILENAMEW options{};options.lStructSize=sizeof options;options.lpstrFilter=L"Synthesizer V Studio 2\0synthv-studio.exe\0\0";options.lpstrFile=selected;options.nMaxFile=DWORD(std::size(selected));options.lpstrTitle=L"选择官方 Synthesizer V Studio 2";options.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+  bool chosen=open_file&&open_file(&options);FreeLibrary(dialog);if(!chosen)return 0;host=selected;
+ }
+ auto canonical_host=fs::canonical(host,host_error);
+ if(!host_error&&CompareStringOrdinal(canonical_host.filename().c_str(),-1,L"synthv-studio.exe",-1,TRUE)==CSTR_EQUAL&&pe64(canonical_host)){
+  HKEY key=nullptr;if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\SV2Extend",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)==ERROR_SUCCESS){auto value=canonical_host.wstring();RegSetValueExW(key,L"OfficialHost",0,REG_SZ,reinterpret_cast<const BYTE*>(value.c_str()),DWORD((value.size()+1)*sizeof(wchar_t)));RegCloseKey(key);}
+ }
+ std::wstring host_arg=host.wstring(),profile=(root/L"Profile").wstring();
+ wchar_t name[]=L"ExtendLauncher",mode[]=L"--host";wchar_t *args[]={name,mode,host_arg.data(),profile.data()};
+ return launch(4,args,true);
+}
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
  int argc=0;wchar_t **argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 64;
- int result=launch(argc,argv);LocalFree(argv);return result;
+ int result=argc==1?launch_portable():launch(argc,argv);LocalFree(argv);
+ if(argc==1&&result)MessageBoxW(nullptr,result==80?L"无法应用启动联网保护。请检查网络助手并重新打开 Extend Loader，按提示启用联网控制。":L"启动失败，请检查官方程序位置和配置目录权限。",L"Extend Loader",MB_OK|MB_ICONERROR);
+ return result;
 }

@@ -71,6 +71,8 @@ static bool (*categories_changed)()=nullptr;
 static uint64_t generation=1;
 static network_settings::Controls network;
 static int (*open_category)(const char*)=nullptr;
+static std::string (*install_package)(HWND)=nullptr;
+static std::string install_status;
 static std::wstring wide(const std::string &s) {
  int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0);
  if(n<=0)return {}; std::wstring out((size_t)n,L'\0'); MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),out.data(),n); return out;
@@ -110,6 +112,8 @@ static void notify(const std::string &id,const json &event) {auto it=plugins.fin
 [[maybe_unused]] static std::vector<Category> categories(){std::vector<Category> result;for(const auto &p:plugins)result.push_back({p.first,p.second.descriptor["name"].get<std::string>(),p.second.descriptor.value("icon",std::string()),p.second.descriptor.value("activeIcon",std::string()),p.second.descriptor.value("matchIconColors",true),!visibility.contains(p.first)||!visibility[p.first].is_boolean()||visibility[p.first].get<bool>()});return result;}
 [[maybe_unused]] static void set_categories_changed(bool(*callback)()){categories_changed=callback;}
 [[maybe_unused]] static void set_open_category(int(*callback)(const char*)){open_category=callback;}
+[[maybe_unused]] static void set_plugin_installer(std::string(*callback)(HWND)){install_package=callback;}
+[[maybe_unused]] static void set_plugin_install_status(std::string status){install_status=std::move(status);}
 
 static bool owned(void *pane){if(panes.count(pane)||scripts_entries.count(pane))return true;for(auto &item:panes)if(item.second.content.object==pane)return true;return false;}
 static bool owns_child(void *pane,void *child){auto found=panes.find(pane);if(found==panes.end())return false;return found->second.viewport.object==child;}
@@ -140,6 +144,10 @@ static bool reconcile(Pane &pane){
   }
  };
  if(pane.id.empty()){
+  if(install_package){
+   add("extend/install-package","opensv2.extend","install-package","action",u8"安装或更新插件…",json());
+   if(!install_status.empty())add("extend/install-status","opensv2.extend","install-status","label",install_status,json());
+  }
   if(network.available) {
    add("extend/network","opensv2.extend","network","label","联网控制",json());
    add("extend/status","opensv2.extend","status","label",network.status,json());
@@ -217,9 +225,15 @@ static void drain(){
   }
   if(changed){events.push_back({control.plugin,control.key,control.type,value});}
  }
+ bool install_requested=false;
  for(auto &event:events){
   if(event.plugin=="opensv2.extend" && event.type=="action") {
-   network.change_host(event.key.c_str());
+   if(event.key=="install-package"){
+    if(install_requested||!install_package)continue;
+    install_requested=true;
+    auto status=install_package(host);
+    if(!status.empty())set_plugin_install_status(std::move(status));
+   }else network.change_host(event.key.c_str());
    refresh_plugin("",true);
    continue;
   }
@@ -273,7 +287,7 @@ static int register_ui(const char *raw,loader_plugin_ui_event event,void *owner)
 static int unregister_ui(const char *raw,void *owner){if(GetCurrentThreadId()!=thread_id||!raw)return LOADER_ERR_INVALID;auto it=plugins.find(raw);if(it==plugins.end()||it->second.owner!=owner)return LOADER_ERR_INVALID;std::string id=it->first;plugins.erase(it);++generation;refresh_plugin(id,true);if(categories_changed)categories_changed();return LOADER_OK;}
 static int update_ui(const char *raw,const char *body,void *owner){if(GetCurrentThreadId()!=thread_id||!raw)return LOADER_ERR_INVALID;auto it=plugins.find(raw);json state=parse(body);if(it==plugins.end()||it->second.owner!=owner||!state.is_object())return LOADER_ERR_INVALID;json next=it->second.descriptor;for(auto i=state.begin();i!=state.end();++i){if(i.key()!="status"&&i.key()!="sidebar"&&i.key()!="settings"&&i.key()!="icon"&&i.key()!="activeIcon"&&i.key()!="matchIconColors")return LOADER_ERR_INVALID;next[i.key()]=i.value();}if(!valid(next))return LOADER_ERR_INVALID;if(next==it->second.descriptor)return LOADER_OK;auto old_values=it->second.values;json values=json::object();for(const auto &field:next["settings"]){auto key=field["key"].get<std::string>();values[key]=old_values.contains(key)&&field_value(field,old_values[key])?old_values[key]:field["default"];}bool icon_changed=it->second.descriptor.value("icon",std::string())!=next.value("icon",std::string())||it->second.descriptor.value("activeIcon",std::string())!=next.value("activeIcon",std::string())||it->second.descriptor.value("matchIconColors",true)!=next.value("matchIconColors",true);it->second.descriptor=next;it->second.values=values;++generation;refresh_plugin(raw,true);if(icon_changed&&categories_changed)categories_changed();for(const auto &field:next["settings"]){auto key=field["key"].get<std::string>();commit_value(raw,key,field["type"],values[key],false);}if(values!=old_values)notify(raw,{{"kind","settings"},{"settings",values}});return LOADER_OK;}
 
-static json snapshot(){json items=json::array();for(auto &entry:plugins){auto item=entry.second.descriptor;item["visible"]=!visibility.contains(entry.first)||visibility[entry.first].get<bool>();item["values"]=entry.second.values;items.push_back(std::move(item));}return {{"generation",generation},{"plugins",items},{"canPersist",preferences_writable},{"persistenceError",preferences_writable?"":"UI_STORAGE_UNAVAILABLE"},{"hostPid",GetCurrentProcessId()},{"extendEntryVisible",extend_visible()},{"manager",{{"status","Native packages are installed through the Windows installer."},{"installAvailable",false},{"updateAvailable",false}}}};}
+static json snapshot(){json items=json::array();for(auto &entry:plugins){auto item=entry.second.descriptor;item["visible"]=!visibility.contains(entry.first)||visibility[entry.first].get<bool>();item["values"]=entry.second.values;items.push_back(std::move(item));}return {{"generation",generation},{"plugins",items},{"canPersist",preferences_writable},{"persistenceError",preferences_writable?"":"UI_STORAGE_UNAVAILABLE"},{"hostPid",GetCurrentProcessId()},{"extendEntryVisible",extend_visible()},{"manager",{{"status",install_status},{"installAvailable",install_package!=nullptr},{"updateAvailable",false}}}};}
 static json call(const std::string &method,const json &args){
  auto fail=[](const char *code){return json{{"ok",false},{"error",{{"code",code}}}};};auto success=[](){return json{{"ok",true},{"result",snapshot()}};};
  if(GetCurrentThreadId()!=thread_id)return fail("MAIN_THREAD_REQUIRED");if(!args.is_object())return fail("INVALID_ARGUMENT");

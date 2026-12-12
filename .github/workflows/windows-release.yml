@@ -35,22 +35,29 @@ jobs:
           }
           ./loader/windows/smoke.ps1 -BuildDirectory "$env:RUNNER_TEMP\extend-build"
 
-      - name: Package the installer and independent plugins
+      - name: Package the portable Loader and the MCP plugin
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
           if ($env:RELEASE_VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
             throw 'Version must have three numeric components.'
           }
           $build = Join-Path $env:RUNNER_TEMP 'extend-build'
           $output = Join-Path $env:RUNNER_TEMP 'extend-release'
-          $name = "SV2-Extend-Windows-x64-$env:RELEASE_VERSION-Setup"
-          New-Item -ItemType Directory -Path $output | Out-Null
+          $app = Join-Path $env:RUNNER_TEMP 'Extend Loader'
+          $network = Join-Path $app 'Network'
+          New-Item -ItemType Directory -Path $output, $network -Force | Out-Null
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          & $compiler "/DBuildDirectory=$build" "/DAppVersion=$env:RELEASE_VERSION" "/O$output" "/F$name" loader/windows/installer.iss
+          & $compiler "/DBuildDirectory=$build" "/DAppVersion=$env:RELEASE_VERSION" "/O$network" loader/windows/network-control.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python loader/windows/package-plugins.py --build-directory $build --out $output
+          foreach ($name in 'ExtendLauncher.exe', 'ExtendCore.dll', 'Sv2Mcp.exe', 'THIRD-PARTY-NOTICES.txt', 'EditorLua') {
+            Copy-Item -LiteralPath (Join-Path $build $name) -Destination $app -Recurse
+          }
+          Copy-Item LICENSE "$app/LICENSE.txt"
+          Compress-Archive -LiteralPath $app -DestinationPath "$output/SV2-Extend-Windows-x64-$env:RELEASE_VERSION.zip"
+          python sdk/package_sve.py --out $output --notice "$app/LICENSE.txt" --notice "$app/THIRD-PARTY-NOTICES.txt" "$build/plugins/sv2.mcp"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

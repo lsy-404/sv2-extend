@@ -7,7 +7,7 @@ Synthesizer V Studio 2 的宿主内扩展框架，提供插件加载、实时 MC
 先安装官方 Synthesizer V Studio 2 Pro。本项目使用 2.3.0 验证宿主兼容性。基础程序和可单独安装的插件各自列在 [GitHub Releases](https://github.com/lsy-404/sv2-extend/releases) 的 Assets 中。
 
 - **macOS**：解压 `SV2-Extend-macOS-*.zip`，把 `Extend Loader.app` 移到 `~/Applications`，再从 Finder 打开。第一次启动需要准备受管副本。完成后会出现名为 **Synthesizer V Studio 2 Pro** 的窗口，在其右侧工具栏可找到 **Extend**。如果官方 SV2 放在其他位置，按住 Option 双击 Loader，选择官方 `.app` 后保存。
-- **Windows x64**：双击 `SV2-Extend-Windows-x64-*-Setup.exe`，确认官方 `synthv-studio.exe` 的位置，在组件页选择 MCP 和宿主联网控制。后者需要管理员确认。安装完成后从开始菜单打开 **Extend Loader**。升级前先退出受管 SV2。
+- **Windows x64**　解压完整的 `SV2-Extend-Windows-x64-*.zip`，双击其中的 `ExtendLauncher.exe`。找不到官方程序时，选择 `synthv-studio.exe`。初次启用宿主联网控制需要管理员确认。配置和已安装的插件位于 `%LOCALAPPDATA%\SV2Extend\Profile`。
 
 macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看准备阶段的报错：
 
@@ -17,19 +17,19 @@ macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看
 
 宿主启动后的日志在所选 Loader 数据目录下的 `logs/last-launch.log`。如果 macOS 显示了开发者身份验证提示，请先核对下载来源和 SHA256。发布的 macOS 应用使用临时签名，尚未经过 Apple 公证。若确认来源可信，可在「系统设置 → 隐私与安全性」对该应用选择「仍要打开」。
 
-Windows 独立插件 ZIP 解压后，在安装器的可选插件页选择包里的 `plugin.json`。下载的 MCP 包可以在组件页选择 **Extend Loader only** 后单独导入。Lua Extend 和 JavaScript Extend 由 Loader 提供，随基础程序安装。[插件管理说明](docs/PLUGIN-MANAGER.md)
+打开受管宿主右侧的 **Extend → 安装或更新插件…**，选择下载的 `.sve` 文件。保持文件原样，无需解压插件。多个插件可以依次选择，退出宿主并重新打开 Extend 后一同生效。升级使用同一 ID 的更高版本，旧版保留在配置目录的 `plugin-backups` 中。 Windows 的 MCP 通过独立插件提供，macOS 内置 MCP。Lua、JavaScript 和 Remote Render 随本体提供。[插件管理说明](docs/PLUGIN-MANAGER.md)
 
 ## 联网控制
 
 打开右侧 **Extend** 面板，可单独设置宿主联网、本机 HTTP 和外部 HTTP。手动阻止宿主联网会保留到下次启动。解除手动断网时，其他插件的离线保护仍然生效。脚本、扩展包和 Remote Render 在发起新请求时读取扩展权限。本地 MCP 可以在宿主离线时继续编辑。
 
-从 Finder 或开始菜单正常启动后，受管窗口使用原版宿主名称和图标。启动器完成准备后退出。受管数据目录和官方安装保持分离。
+从 Finder 或资源管理器直接启动后，受管窗口使用原版宿主名称和图标。启动器完成准备后退出。受管数据目录和官方安装保持分离。
 
 ## 功能
 
 - Loader 管理宿主副本及可配置数据目录，运行时驻留宿主进程。
 - 插件通过版本化 C API 接入，可注册右侧面板和功能设置。
-- Extend 面板提供插件入口和设置；macOS 还提供插件安装、更新、启停和删除。
+- Extend 面板提供插件安装、更新与设置。macOS 还支持启停和删除。
 - MCP 提供编辑器、声库和 WAV 导出工具；工具仅在对应原生能力可用时公布。
 - Lua 和 JavaScript 使用相同的编辑器、声库和导出方法，并提供 HTTP 请求。
 - [Remote Render](plugins/remote-render/README.md) 按乐句增量渲染。Apple Silicon 支持原位更新音频轨，Windows x64 和 Intel Mac 在已保存的 SVP 旁生成带混音轨的工程副本。

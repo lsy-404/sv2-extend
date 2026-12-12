@@ -25,7 +25,7 @@
 
 `sdk/examples/hello_plugin.c` 是同一份 C 源码，已在 macOS 构建 arm64/x86_64 Mach-O，并交叉构建 Windows x64 PE。编译产物不等于 Windows 运行验证。
 
-内置编辑器工具使用两平台一致的 `sv_` 名称。独立 provider 的 MCP 工具名称必须使用 `svext_` 前缀，且引用该 provider 自己声明的方法。示例工具为 `svext_hello_greet`。使用 `sdk/examples/build_hello.py --platform macos-arm64 --platform macos-x86_64 --platform windows-x86_64 --out /absolute/path/hello.sv2ext` 生成单个多平台包。
+内置编辑器工具使用两平台一致的 `sv_` 名称。独立 provider 的 MCP 工具名称必须使用 `svext_` 前缀，且引用该 provider 自己声明的方法。示例工具为 `svext_hello_greet`。使用 `sdk/examples/build_hello.py --platform macos-arm64 --platform macos-x86_64 --platform windows-x86_64 --out /absolute/path/hello.sve` 生成单个多平台包。
 
 ## 当前平台状态
 
@@ -96,12 +96,10 @@ lua test/script_voice_project_contract.lua
 
 这些是接口和模拟工程检查。实际宿主版本、能力注册、声库授权、原生渲染与输出文件仍需在目标宿主验证。
 
-## Windows 安装
+## 运行与安装
 
-构建验证后在 PowerShell 中执行：
+解压完整的 `SV2-Extend-Windows-x64-*.zip`，双击其中的 `ExtendLauncher.exe`。找不到官方程序时，选择 `synthv-studio.exe`。初次启用宿主联网控制需要管理员确认。配置和已安装的插件位于 `%LOCALAPPDATA%\SV2Extend\Profile`。
 
-```powershell
-./loader/windows/install.ps1 -BuildDirectory C:\path\to\windows-build
-```
+打开受管宿主右侧的 **Extend → 安装或更新插件…**，选择下载的 `.sve` 文件。保持文件原样，无需解压插件。多个插件可以依次选择，退出宿主并重新打开 Extend 后一同生效。升级使用同一 ID 的更高版本，旧版保留在配置目录的 `plugin-backups` 中。
 
-默认安装到当前用户的本地应用目录，创建 `Extend Loader` 开始菜单入口。可用 `-PluginPackage` 提供 Windows 原生插件包目录；更新前关闭受管宿主，安装器备份现有程序及 profile。启动器退出后只保留官方宿主进程。
+原生包开发者可使用 `python sdk/package_sve.py --out dist macos/plugin windows/plugin` 合并相同 ID、名称、版本和要求的两个构建目录。每个目录包含自己的 `plugin.json` 与清单中列出的文件。

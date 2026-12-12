@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shobjidl.h>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -29,6 +30,7 @@
 #include "javascript_gate.h"
 #include "javascript_bundle.h"
 #include "plugin_storage.h"
+#include "plugin_install.h"
 #include "voice_service.h"
 #include "export_native_service.h"
 #include "profile_lease.h"
@@ -436,6 +438,48 @@ json package_receipt(const Package &package){
 }
 void write_package_results(const json &rejected){package_results=rejected;for(auto &entry:packages)package_results.push_back(package_receipt(*entry.second));}
 bool flag_enabled(const wchar_t *key);
+std::string choose_plugin_package(HWND window){
+ static bool busy=false;
+ if(busy)return {};
+ struct Busy {bool &value;~Busy(){value=false;}} reset{busy};
+ busy=true;
+ auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
+ if(FAILED(initialized))return u8"无法打开插件文件选择器。";
+ struct Apartment {~Apartment(){CoUninitialize();}} apartment;
+ auto release=[](IUnknown *object){if(object)object->Release();};
+ IFileOpenDialog *file_dialog=nullptr;
+ auto created=CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_IFileOpenDialog,reinterpret_cast<void **>(&file_dialog));
+ std::unique_ptr<IFileOpenDialog,decltype(release)> dialog(file_dialog,release);
+ FILEOPENDIALOGOPTIONS options=0;
+ COMDLG_FILTERSPEC filter{L"Extend 插件 (*.sve)",L"*.sve"};
+ if(FAILED(created)||FAILED(dialog->GetOptions(&options))||
+    FAILED(dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST|FOS_NOCHANGEDIR))||
+    FAILED(dialog->SetFileTypes(1,&filter))||FAILED(dialog->SetTitle(L"选择 Extend 插件")))
+  return u8"无法打开插件文件选择器。";
+ auto selected=dialog->Show(window);
+ if(selected==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};
+ IShellItem *file=nullptr;
+ if(FAILED(selected)||FAILED(dialog->GetResult(&file)))return u8"无法读取所选插件文件。";
+ std::unique_ptr<IShellItem,decltype(release)> item(file,release);
+ PWSTR raw=nullptr;
+ if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&raw)))return u8"无法读取所选插件文件。";
+ std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> name(raw,CoTaskMemFree);
+ try{
+  fs::path path(name.get());plugin_install::Package package;
+  if(!sve_archive::equal(path.extension().native(),L".sve")||!plugin_install::read_file(path,sve_archive::archive_limit,package.bytes)||!package.parse())
+   return u8"无效的 Windows x64 Extend 插件包。";
+  std::wstring identity=fs::u8path(package.manifest.id+" "+package.manifest.version).wstring();
+  std::wstring message=L"安装 "+identity+L"？\n\n此插件将在宿主中以当前用户权限运行。请确认信任插件来源。";
+  if(MessageBoxW(window,message.c_str(),L"安装 Extend 插件",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return {};
+  auto error=plugin_install::queue(root,package);
+  if(!error)return package.manifest.id+" "+package.manifest.version+u8" 已加入安装队列。退出后通过 Extend Loader 重新启动以完成安装。";
+  if(strcmp(error,"pending")==0)return u8"该插件已有待安装版本，请先重新启动。";
+  if(strcmp(error,"conflict")==0)return u8"现有插件目录或类型与安装包冲突。";
+  if(strcmp(error,"version")==0)return u8"已安装相同或更新版本。";
+  if(strcmp(error,"limit")==0)return u8"已达到插件数量上限。";
+ }catch(const std::exception &){log_message("plugin-queue-failed");}
+ return u8"无法写入插件安装队列。";
+}
 void load_packages(){
  environment.capabilities={"mcp.tools","panel","storage","runtime.lua","runtime.protected","http","http.server","update"};
  if(flag_enabled(L"OPEN_SV2_CLEAN_PROFILE_SUPPORTED"))environment.capabilities.insert("profile.clean");
@@ -504,7 +548,8 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
  api.set_startup_network_guard=guard;api.get_startup_network_policy=policy;api.list_startup_network_guards=guards;api.acquire_profile_exclusive=acquire_profile;api.release_profile_exclusive=release_profile;api.get_profile_lease_state=lease_state;api.retire_host_web_renderers=retire_renderer;api.retire_host_web_contexts=retire_renderer;api.plugin_storage_write_scoped=storage_scoped;api.plugin_storage_read_scoped=storage_read;
  api.get_host_network_policy=network_policy;api.register_host_navigation_handler=windows_host_navigation::add;api.unregister_host_navigation_handler=windows_host_navigation::remove;if(managed)api.capabilities|=LOADER_CAP_NETWORK_POLICY_SWITCH|LOADER_CAP_STARTUP_NETWORK_GUARD|LOADER_CAP_HOST_NAVIGATION;
  if(managed){editor_service=std::make_unique<editor_lua::Service>(&api);editor_gate_result=editor_gate::install(editor_service.get());if(editor_gate_result==LOADER_OK){auto entry=root/L"host-data"/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"scripts"/L"opensv2-loader-runtime.lua";editor_start_result=editor_autostart::install(editor_service.get(),entry.c_str());}}
- native_panel::set_categories_changed(category_sync);native_panel::set_open_category(native_category_registry::open_category);native_category_registry::set_scripts_callbacks(native_panel::scripts_update,native_panel::scripts_remove);
+ native_panel::set_categories_changed(category_sync);native_panel::set_open_category(native_category_registry::open_category);
+ if(managed)native_panel::set_plugin_installer(choose_plugin_package);native_category_registry::set_scripts_callbacks(native_panel::scripts_update,native_panel::scripts_remove);
  if (managed) {
   api.capabilities |= LOADER_CAP_EXTENSION_HTTP_POLICY;
   native_panel::network.install(&api, [] { return startup_network->manual_guard(); });
@@ -530,6 +575,10 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
    };
    if (remote_render::install(&api,post_main) != LOADER_OK) log_message("remote-render-panel-unavailable");
   } else log_message("script-audio-unavailable");
+ }
+ if(managed&&!plugin_install::apply_pending(root,*startup_network)){
+  log_message("plugin-pending-apply-failed");
+  native_panel::set_plugin_install_status(u8"有待安装插件未能完成。请检查安装队列、插件目录和启动联网保护。");
  }
  load_packages();startup_receipt();log_message("windows-resident-ready");return 0;
 }
