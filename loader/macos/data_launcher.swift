@@ -418,9 +418,19 @@ enum LaunchChoice {
         }
     }
 
+    private static func waitForSelection(_ application: URL, lookup: () -> URL?) async throws -> Bool {
+        // Launch Services can briefly return the previous URL after a bundle moves.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while lookup().map({ canonical($0.path).path }) != application.path {
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return true
+    }
+
     private static func select(_ application: URL) async throws {
         try await NSWorkspace.shared.setDefaultApplication(at: application, toOpenURLsWithScheme: scheme)
-        guard current == application else { throw LoaderError(message: "macOS 未选中指定的 SV2 应用。请检查系统确认提示。") }
+        guard try await waitForSelection(application, lookup: { current }) else { throw LoaderError(message: "macOS 未选中指定的 SV2 应用。请检查系统确认提示。") }
     }
 
     static func perform(_ choice: LaunchChoice, original: URL, managed: URL? = nil, configuration: NSWorkspace.OpenConfiguration? = nil) async throws {
@@ -458,8 +468,8 @@ enum LaunchChoice {
             throw LoaderError(message: "当前配置已在其他版本中打开，或宿主已退出。请退出旧窗口后重试。")
         }
         try parkOtherCopies(of: managed, identifier: identifier)
-        guard let preferred = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
-              canonical(preferred.path) == managed, !host.isTerminated else {
+        let preferred = try await waitForSelection(managed) { NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) }
+        guard preferred, !host.isTerminated else {
             throw LoaderError(message: "macOS 仍指向其他 SV2 副本，已保留原版接收登录。请检查同一配置的其他运行副本。")
         }
         guard current == original else { throw LoaderError(message: "登录接收程序已更改，已保留新选择。") }
