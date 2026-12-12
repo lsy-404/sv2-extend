@@ -6,6 +6,7 @@
 #include "../../../sdk/include/loader_api.h"
 
 namespace windows_mcp {
+inline constexpr char plugin_version[] = "0.3.2";
 using json = nlohmann::json;
 inline std::mutex settings_mutex;
 inline json settings=json::object();
@@ -96,7 +97,7 @@ inline void handle(const loader_api_v1 *api,const char *body,size_t length,loade
  if(method=="initialize") {
   auto version=request->params.value("protocolVersion",json("2025-11-25"));
   if(!version.is_string() || (version!="2025-11-25" && version!="2025-06-18" && version!="2025-03-26"))version="2025-11-25";
-  finish(request,{{"jsonrpc","2.0"},{"id",request->id},{"result",{{"protocolVersion",version},{"capabilities",{{"tools",{{"listChanged",false}}}}},{"serverInfo",{{"name","sv2-mcp"},{"version","0.3.0"}}}}}});return;
+  finish(request,{{"jsonrpc","2.0"},{"id",request->id},{"result",{{"protocolVersion",version},{"capabilities",{{"tools",{{"listChanged",false}}}}},{"serverInfo",{{"name","sv2-mcp"},{"version",plugin_version}}}}}});return;
  }
  if(method=="ping"){finish(request,{{"jsonrpc","2.0"},{"id",request->id},{"result",json::object()}});return;}
  if(method!="tools/list" && method!="tools/call"){error(request,-32601,"Method not found");return;}
