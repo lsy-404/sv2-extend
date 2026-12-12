@@ -17,7 +17,7 @@ macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看
 
 宿主启动后的日志在所选 Loader 数据目录下的 `logs/last-launch.log`。如果 macOS 显示了开发者身份验证提示，请先核对下载来源和 SHA256。发布的 macOS 应用使用临时签名，尚未经过 Apple 公证。若确认来源可信，可在「系统设置 → 隐私与安全性」对该应用选择「仍要打开」。
 
-打开受管宿主右侧的 **Extend → 安装或更新插件…**，选择下载的 `.sve` 文件。保持文件原样，无需解压插件。多个插件可以依次选择，退出宿主并重新打开 Extend 后一同生效。升级使用同一 ID 的更高版本，旧版保留在配置目录的 `plugin-backups` 中。`Extend-MCP-0.3.3.sve` 可在 Windows x64 和 macOS 上安装。macOS 从 Loader 0.13.4 起，启用独立 MCP 后只运行独立版，原有工具权限保留。
+在受管宿主打开 **Extend → 安装或更新插件…**（Windows 和 Apple Silicon 使用右侧栏，Intel Mac 使用顶部菜单），选择下载的 `.sve` 文件。保持文件原样，无需解压插件。多个插件可以依次选择，退出宿主并重新打开 Extend 后一同生效。升级使用同一 ID 的更高版本，旧版保留在配置目录的 `plugin-backups` 中。`Extend-MCP-0.3.3.sve` 可在 Windows x64 和 macOS 上安装。macOS 从 Loader 0.13.4 起，启用独立 MCP 后只运行独立版，原有工具权限保留。
 
 Loader 提供内置脚本接口。自 0.13.2 起，可以通过同一菜单分别安装 `Extend-Lua-*.sve` 和 `Extend-JS-*.sve`。重启后打开 **Lua Extend** 或 **JS Extend** 面板即可查看当前使用的来源和版本。已有脚本和权限设置继续有效。macOS 的 JS 原生接口需要 Apple Silicon。[插件管理说明](docs/PLUGIN-MANAGER.md)
 
@@ -50,7 +50,7 @@ Loader 提供内置脚本接口。自 0.13.2 起，可以通过同一菜单分�
 | 平台 | 状态 |
 | --- | --- |
 | macOS / SV2 2.3.0 arm64 | 本机功能验证 |
-| macOS x86_64 | 通用二进制构建 |
+| macOS x86_64 | 使用顶部 Extend 菜单安装、管理插件和配置联网。已通过通用二进制构建，未做 Intel 实机交互验证 |
 | Windows x64 / SV2 2.3.0 | 隔离宿主已验证原生面板、MCP、官方 Lua/JS、声库选择与 WAV 导出 |
 
 网络控制已接入 socket、NSURLSession、Network.framework 和 WebKit；各路径的覆盖状态见 [网络状态](docs/NETWORK-STATUS.md)。

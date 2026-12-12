@@ -282,8 +282,10 @@ extern "C" int loader_category_prepare(void){if(!profile()||!loader_host_data_di
  if(!setSlots())return -1;for(auto &c:categories)((void(*)(void*,void*,void*))(slide+0x1010243fcULL))((void*)(slide+0x10161f218ULL),nullptr,&c.object);return 0;
 }
 #else
-extern "C" int loader_extend_open_control_panel(void){return -1;}
-extern "C" int loader_extend_open_plugin_panel(const char*){return -1;}
-extern "C" int loader_category_prepare(void){return -1;}
+extern "C" int loader_intel_menu_prepare(void);
+extern "C" int loader_intel_menu_open(const char*);
+extern "C" int loader_extend_open_control_panel(void){return loader_intel_menu_open(nullptr);}
+extern "C" int loader_extend_open_plugin_panel(const char *identifier){return identifier?loader_intel_menu_open(identifier):-1;}
+extern "C" int loader_category_prepare(void){return loader_managed_application(NO)?loader_intel_menu_prepare():-1;}
 #endif
 __attribute__((constructor)) static void categoryLoad(){fprintf(stderr,"EXTEND_CATEGORY registered=%d\n",loader_category_prepare()==0);}

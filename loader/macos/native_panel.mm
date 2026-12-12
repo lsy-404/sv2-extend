@@ -211,6 +211,7 @@ extern "C" void loader_native_panel_capture(void *pane,NSString *id,bool script,
 }
 
 #else
+#include "intel_panel.inc"
 extern "C" bool loader_native_panel_owns(void*,void*){return false;}
 extern "C" void loader_native_panel_remove(void*){}
 extern "C" void loader_native_panel_capture(void*,NSString*,bool,intptr_t){}

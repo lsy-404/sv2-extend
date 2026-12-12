@@ -10,7 +10,7 @@ Use **结束单次登录并恢复原版** in that menu or quit the selected SV2 
 
 ## Plugin controls
 
-Use **上移** and **下移** in Extend to reorder the plugin list and sidebar buttons. Each profile remembers its order. Plugins can also show the shared host, local HTTP and external HTTP controls.
+Use **上移** and **下移** in Extend to reorder the plugin list and sidebar buttons. Each profile remembers its order. On Intel Macs, use the **Extend** menu to install, reorder and configure plugins. Plugins can also show the shared host, local HTTP and external HTTP controls.
 
 ## Fixes
 
