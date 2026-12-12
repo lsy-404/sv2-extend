@@ -6,7 +6,7 @@
 #include <limits>
 #include <random>
 
-namespace render_wave {
+namespace audio_wave {
 namespace fs=std::filesystem;
 using json=nlohmann::json;
 constexpr size_t limit=16*1024*1024;
@@ -17,8 +17,8 @@ inline bool safe_directory(const fs::path &directory){
  if(!directory.is_absolute()||directory.lexically_normal()!=directory)return false;
  bool permitted=false;fs::path current;
  for(const auto &part:directory){current/=part;auto name=part.wstring();std::transform(name.begin(),name.end(),name.begin(),::towlower);
-  if(name.size()>14&&name.compare(name.size()-14,14,L".remote-render")==0)permitted=true;
-  if(name==L"remote-render"){auto parent=current.parent_path().filename().wstring();std::transform(parent.begin(),parent.end(),parent.begin(),::towlower);if(parent==L"plugin-data")permitted=true;}
+  if(name.size()>13&&name.compare(name.size()-13,13,L".extend-audio")==0)permitted=true;
+  if(name==L"extend-audio"){auto parent=current.parent_path().filename().wstring();std::transform(parent.begin(),parent.end(),parent.begin(),::towlower);if(parent==L"plugin-data")permitted=true;}
   DWORD a=GetFileAttributesW(current.c_str());if(a==INVALID_FILE_ATTRIBUTES||!(a&FILE_ATTRIBUTE_DIRECTORY)||(a&FILE_ATTRIBUTE_REPARSE_POINT))return false;
  }
  return permitted;

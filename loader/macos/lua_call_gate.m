@@ -11,7 +11,7 @@
 extern int loader_javascript_gate_ready(void);
 extern NSDictionary *loader_export_call(NSString*,NSDictionary*);
 extern NSDictionary *loader_audio_call(NSString*,NSDictionary*);
-extern NSDictionary *loader_remote_render_call(NSString*,NSDictionary*);
+extern const char *loader_plugin_script_call(NSString*,const char*,const char*);
 extern NSDictionary *loader_voice_call(NSString*,NSDictionary*);
 extern NSDictionary *loader_lua_editor_call(NSString *method,NSDictionary *arguments);
 extern NSDictionary *loader_plugin_ui_call(NSString*,NSDictionary*);
@@ -43,7 +43,7 @@ const char *loader_script_call_json_for_runtime(const char *body,size_t length,i
         // These guarded primitives serve Loader's built-in editor provider,
         // including MCP; user-facing Lua/JS function switches must not disable it.
         BOOL internal=[@[@"voice.native_status",@"voice.catalog",@"voice.capture.begin",@"voice.capture.end",@"voice.select.begin",@"voice.select.validate",@"voice.select.end",@"export.native_status",@"export.capture.begin",@"export.capture.end"] containsObject:method];
-        BOOL control=internal||[method hasPrefix:@"remote."]||[method hasPrefix:@"ui."]||[method hasPrefix:@"editor."]||[method isEqual:@"runtime.info"]||[method isEqual:@"call.result"];
+        BOOL control=internal||[method hasPrefix:@"ui."]||[method hasPrefix:@"editor."]||[method isEqual:@"runtime.info"]||[method isEqual:@"call.result"];
         const char *identifier=javascript?"opensv2.javascript-extend":"opensv2.lua-extend";
         if(!control&&allowed){
             if(!finishing&&!allowed(identifier,"enabled"))return respond(@{@"ok":@NO,@"error":@{@"code":@"EXTENSION_DISABLED"}});
@@ -58,7 +58,19 @@ const char *loader_script_call_json_for_runtime(const char *body,size_t length,i
         if([method hasPrefix:@"export."])return respond(loader_export_call(method,request[@"arguments"]));
         if([method hasPrefix:@"voice."])return respond(loader_voice_call(method,request[@"arguments"]));
         if([method hasPrefix:@"audio."])return respond(loader_audio_call(method,request[@"arguments"]));
-        if([method hasPrefix:@"remote."])return respond(loader_remote_render_call(method,request[@"arguments"]));
+        if([method hasPrefix:@"plugin."]){
+            NSRange slash=[method rangeOfString:@"/"];
+            if(slash.location==NSNotFound || slash.location<=7 || slash.location+1>=method.length)return respond(@{@"ok":@NO,@"error":@{@"code":@"INVALID_ARGUMENT"}});
+            NSString *plugin=[method substringWithRange:NSMakeRange(7,slash.location-7)],*operation=[method substringFromIndex:slash.location+1];
+            NSData *json=[NSJSONSerialization dataWithJSONObject:arguments options:0 error:NULL];
+            NSString *text=[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+            const char *raw=loader_plugin_script_call(plugin,operation.UTF8String,text.UTF8String);
+            if(!raw)return respond(@{@"ok":@NO,@"error":@{@"code":@"UNSUPPORTED_HOST_CAPABILITY"}});
+            size_t size=strnlen(raw,1048577);
+            if(size>1048576)return respond(@{@"ok":@NO,@"error":@{@"code":@"RESPONSE_TOO_LARGE"}});
+            id result=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:size] options:0 error:NULL];
+            return respond([result isKindOfClass:NSDictionary.class]?result:@{@"ok":@NO,@"error":@{@"code":@"INVALID_PLUGIN_RESPONSE"}});
+        }
         if([method hasPrefix:@"editor."])return respond(loader_lua_editor_call(method,request[@"arguments"]));
         if([method hasPrefix:@"call."])return respond(loader_lua_capability_call(method,request[@"arguments"]));
         if([method isEqualToString:@"runtime.capabilities"]){

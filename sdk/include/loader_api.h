@@ -162,4 +162,6 @@ typedef struct {
 } loader_api_v1;
 /* Return zero on success. Loader owns dlopen handle until host shutdown. */
 typedef int (*loader_plugin_init_v1_fn)(const loader_api_v1 *api);
+/* Optional loader_plugin_script_v1 result is borrowed until the next call. */
+typedef const char *(*loader_plugin_script_v1_fn)(const char *method, const char *arguments_json);
 #endif

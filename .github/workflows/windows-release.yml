@@ -56,7 +56,7 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $build $name) -Destination $app -Recurse
           }
           Copy-Item LICENSE "$app/LICENSE.txt"
-          Compress-Archive -LiteralPath $app -DestinationPath "$output/SV2-Extend-Windows-x64-$env:RELEASE_VERSION.zip"
+          Compress-Archive -LiteralPath $app -DestinationPath "$output/Extend-Loader-$env:RELEASE_VERSION-Windows-x64.zip"
           python sdk/package_sve.py --out $output --notice "$app/LICENSE.txt" --notice "$app/THIRD-PARTY-NOTICES.txt" "$build/plugins/sv2.mcp"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

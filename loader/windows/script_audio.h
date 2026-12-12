@@ -1,7 +1,6 @@
 #pragma once
 #include "script_http.h"
-#include "render_wave.h"
-#include "../render_project.h"
+#include "audio_wave.h"
 
 namespace script_audio {
 namespace fs = std::filesystem;
@@ -44,7 +43,7 @@ inline bool wav_argument(const json &arg, fs::path &path) {
 
 inline bool cache_location(const fs::path &directory) {
     return same(directory.native(), cache_directory.native()) ||
-        (same(directory.extension().native(), L".remote-render") && !directory.stem().empty());
+        (same(directory.extension().native(), L".extend-audio") && !directory.stem().empty());
 }
 
 struct File {
@@ -151,7 +150,7 @@ inline json fetch(const fs::path &path, Outbound request, bool permitted) {
     if (!open_cache(directories, path.parent_path(), permitted)) {
         return failure(permitted ? "DIRECTORY_UNWRITABLE" : "HTTP_ACCESS_DENIED");
     }
-    auto existing = render_wave::cached(path);
+    auto existing = audio_wave::cached(path);
     if (existing.value("ok", false)) return existing;
     if (!permitted) return failure("HTTP_ACCESS_DENIED");
     auto transfer = std::make_shared<script_http::Transfer>();
@@ -161,16 +160,16 @@ inline json fetch(const fs::path &path, Outbound request, bool permitted) {
     auto error = script_http::receive(transfer, download_limit, status, bytes);
     if (!error.is_null()) return error;
     if (status != 200) return failure("HTTP_STATUS", {{"status", status}});
-    auto result = render_wave::publish(path, bytes);
+    auto result = audio_wave::publish(path, bytes);
     if (!result.value("ok", false) && result["error"]["code"] == "OUTPUT_EXISTS") {
-        auto cached = render_wave::cached(path);
+        auto cached = audio_wave::cached(path);
         if (cached.value("ok", false)) return cached;
     }
     return result;
 }
 
 inline json upload(const std::shared_ptr<File> &file, Outbound request, bool discard) {
-    if (!render_wave::read_upload(file->handle, request.body)) return failure("INVALID_AUDIO");
+    if (!audio_wave::read_upload(file->handle, request.body)) return failure("INVALID_AUDIO");
     auto transfer = std::make_shared<script_http::Transfer>();
     transfer->request = std::move(request);
     DWORD status = 0;
@@ -204,7 +203,7 @@ inline json compose(json args, const fs::path &output) {
     Directories directories;
     if (!open_cache(directories, output.parent_path(), true)) return failure("DIRECTORY_UNWRITABLE");
     args["output"] = output.u8string();
-    return render_wave::compose(args);
+    return audio_wave::compose(args);
 }
 
 inline void dispatch(std::function<json()> work, const package_network::Done &complete) {
@@ -238,8 +237,6 @@ inline void invoke(const char *method, const char *arguments, loader_json_comple
     if (!args.is_object()) return reply(failure("INVALID_ARGUMENT"));
 
     fs::path path;
-    if (std::strcmp(method, "audio.project") == 0)
-        return dispatch([args = std::move(args)] { return loader_render_project(args); }, reply);
     if (std::strcmp(method, "audio.compose") == 0) {
         if (!wav_argument(args["output"], path) || !cache_location(path.parent_path()) ||
             !args["clips"].is_array() || args["clips"].size() > 4096) return reply(failure("INVALID_ARGUMENT"));
@@ -282,11 +279,11 @@ inline void invoke(const char *method, const char *arguments, loader_json_comple
 
 inline int install(script_http::RegisterProvider register_provider, const fs::path &hostDataRoot) {
     if (!hostDataRoot.is_absolute() || !register_provider) return LOADER_ERR_INVALID;
-    cache_directory = hostDataRoot.parent_path() / L"plugin-data" / L"remote-render";
+    cache_directory = hostDataRoot.parent_path() / L"plugin-data" / L"extend-audio";
     temp_directory = hostDataRoot / L"Temp";
     cache_directory.make_preferred();
     temp_directory.make_preferred();
     return register_provider("loader.audio", invoke, nullptr,
-        R"({"methods":["audio.fetch","audio.compose","audio.upload","audio.project"],"formats":["wav"],"limits":{"downloadBytes":8388608,"uploadBytes":16777216,"requestTimeoutSeconds":8}})");
+        R"({"methods":["audio.fetch","audio.compose","audio.upload"],"formats":["wav"],"limits":{"downloadBytes":8388608,"uploadBytes":16777216,"requestTimeoutSeconds":8}})");
 }
 }

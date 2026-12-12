@@ -16,7 +16,6 @@
 #include "package_network.h"
 #include "script_http.h"
 #include "script_audio.h"
-#include "remote_render.h"
 #include "../packages/package_crypto.h"
 #include "../../sdk/include/loader_api.h"
 #include "../../sdk/include/extend_platform.h"
@@ -31,6 +30,7 @@
 #include "javascript_bundle.h"
 #include "plugin_storage.h"
 #include "plugin_install.h"
+#include "plugin_scripts.h"
 #include "voice_service.h"
 #include "export_native_service.h"
 #include "profile_lease.h"
@@ -77,7 +77,7 @@ void category_tick(){
  std::ofstream output(root/L"outputs"/L"windows-category.json",std::ios::binary|std::ios::trunc);if(!output)return;output<<body;output.close();if(output)previous=body;
 }
 struct Provider{loader_editor_dispatch dispatch;void *owner;std::set<std::string> methods;json descriptor;std::string package;};
-struct Package{package_model::Manifest manifest;fs::path folder;json definition,grants=json::object();std::string state="pending",reason,last;bool visiting=false,provider=false,panel=false,enabled=true,resident=false;int init_result=0;std::shared_ptr<package_runtime::Runtime> runtime;std::unique_ptr<package_network::Server> server;unsigned long long server_serial=0;};
+struct Package{package_model::Manifest manifest;fs::path folder;json definition,grants=json::object();std::string state="pending",reason,last;bool visiting=false,provider=false,panel=false,enabled=true,resident=false;int init_result=0;loader_plugin_script_v1_fn script=nullptr;std::shared_ptr<package_runtime::Runtime> runtime;std::unique_ptr<package_network::Server> server;unsigned long long server_serial=0;};
 std::map<std::string,std::unique_ptr<Package>> packages;package_model::Environment environment;std::string current_package;json reload_packages();
 std::map<std::string,Provider> providers;
 struct Request{std::string method,arguments,provider;loader_json_completion completion;void *context;ULONGLONG deadline;std::atomic<bool> delivered{false};};
@@ -104,11 +104,30 @@ int register_provider(const char *id,loader_editor_dispatch dispatch,void *owner
 }
 int unregister_provider(const char *id,void *owner){if(!on_main()||!id)return LOADER_ERR_INVALID;auto found=providers.find(id);if(found==providers.end()||found->second.owner!=owner)return LOADER_ERR_INVALID;providers.erase(found);++capability_generation;std::vector<Request*> pending;{std::lock_guard<std::mutex> guard(requests_mutex);for(auto &r:requests)if(r->provider==id&&!r->delivered)pending.push_back(r.get());}for(auto r:pending)error(r,"PROVIDER_REMOVED");return 0;}
 json capability_snapshot(){json methods=json::array(),tools=json::array();for(auto &entry:providers){for(auto &method:entry.second.methods)methods.push_back(method);if(entry.second.descriptor.contains("tools"))for(auto &tool:entry.second.descriptor["tools"])tools.push_back(tool);}json list=json::array();for(auto &entry:packages){auto &package=*entry.second;json grants=json::object();for(const auto &key:package_model::grantable(package.manifest,environment))grants[key]=package.grants.value("grant."+key,false);list.push_back({{"id",entry.first},{"name",package.manifest.name},{"version",package.manifest.version},{"kind",package.manifest.native?"native":"declarative"},{"state",package.state},{"reason",package.reason},{"update",package.manifest.update_url},{"permissions",grants}});}return {{"methods",methods},{"tools",tools},{"capabilityGeneration",capability_generation},{"loader",package_model::describe(environment)},{"packages",list}};}
+json plugin_script_call(const std::string &method,const json &args){
+ auto separator=method.find('/',7);
+ if(separator==std::string::npos)return editor_lua::Service::fail("INVALID_ARGUMENT");
+ auto id=method.substr(7,separator-7),operation=method.substr(separator+1);
+ if(!id_valid(id)||!id_valid(operation))return editor_lua::Service::fail("INVALID_ARGUMENT");
+ auto found=packages.find(id);
+ if(found==packages.end()||found->second->state!="active"||!found->second->script)return editor_lua::Service::fail("UNSUPPORTED_HOST_CAPABILITY");
+ try{
+  auto arguments=args.dump();
+  const auto *body=found->second->script(operation.c_str(),arguments.c_str());
+  constexpr size_t limit=1024*1024;
+  size_t length=body?strnlen(body,limit+1):0;
+  if(length&&length<=limit){
+   auto response=json::parse(body,body+length,nullptr,false);
+   if(response.is_object()&&response.contains("ok")&&response["ok"].is_boolean())return response;
+  }
+ }catch(const std::exception &){}
+ return editor_lua::Service::fail("INVALID_PLUGIN_REPLY");
+}
 json script_call(const std::string &method,const json &args,bool javascript){
  if(!on_main())return editor_lua::Service::fail("MAIN_THREAD_REQUIRED");if(!args.is_object())return editor_lua::Service::fail("INVALID_ARGUMENT");
  if(const char *denied=script_settings::denial(javascript?js_runtime:lua_runtime,method,args))return editor_lua::Service::fail(denied);
  if(managed && script_http::polling_method(method))return script_http::call(method,args);
- if(managed && method.rfind("remote.",0)==0)return remote_render::call(method,args);
+ if(managed && method.rfind("plugin.",0)==0)return plugin_script_call(method,args);
  if(managed && method=="audio.native_status")return script_http::success({{"attachable",false},{"fileOutput",true}});
  if(method=="runtime.info")return editor_lua::Service::success({{"pid",GetCurrentProcessId()},{"mainThread",true},{"apiVersion",1},{"transport","in-process-call"},{"usesEnvironmentState",false},{"usesFilesOrPipes",false},{"javascriptNativeAvailable",javascript_gate::ready()}});
  if(method=="runtime.capabilities")return editor_lua::Service::success(capability_snapshot());
@@ -401,7 +420,8 @@ const char *load_native(Package &package){
  if(!helpers_registered){for(const auto &helper:helper_paths)windows_child_gate::unregister_helper(helper);FreeLibrary(module);log_message("package-helper-registration-failed");return "native-helpers";}
  modules.push_back(module);auto initialize=(loader_plugin_init_v1_fn)GetProcAddress(module,"loader_plugin_init_v1");
  current_package=package.manifest.id;int result=initialize?initialize(&api):LOADER_ERR_INVALID;current_package.clear();package.init_result=result;package.resident=true;log_message(result==0?"package-resident-ready":"package-init-failed");
- if(result!=LOADER_OK)for(const auto &helper:helper_paths)windows_child_gate::unregister_helper(helper);
+ if(result==LOADER_OK)package.script=reinterpret_cast<loader_plugin_script_v1_fn>(GetProcAddress(module,"loader_plugin_script_v1"));
+ else for(const auto &helper:helper_paths)windows_child_gate::unregister_helper(helper);
  if(result==LOADER_ERR_STORAGE_IO||result==LOADER_ERR_POLICY_INVALID){startup_receipt();log_message("startup-policy-or-storage-failed");TerminateProcess(GetCurrentProcess(),ERROR_DLL_INIT_FAILED);ExitProcess(ERROR_DLL_INIT_FAILED);}
  return result==LOADER_OK?nullptr:"native-init";
 }
@@ -573,12 +593,14 @@ extern "C" __declspec(dllexport) int ExtendInitialize(void*){
     }
     return false;
    };
-   if (remote_render::install(&api,post_main) != LOADER_OK) log_message("remote-render-panel-unavailable");
   } else log_message("script-audio-unavailable");
  }
- if(managed&&!plugin_install::apply_pending(root,*startup_network)){
-  log_message("plugin-pending-apply-failed");
-  native_panel::set_plugin_install_status(u8"有待安装插件未能完成。请检查安装队列、插件目录和启动联网保护。");
+ if(managed){
+  if(!plugin_install::apply_pending(root,*startup_network)){
+   log_message("plugin-pending-apply-failed");
+   native_panel::set_plugin_install_status(u8"有待安装插件未能完成。请检查安装队列、插件目录和启动联网保护。");
+  }
+  if(!plugin_scripts::sync(root,root/L"host-data"))log_message("plugin-scripts-sync-failed");
  }
  load_packages();startup_receipt();log_message("windows-resident-ready");return 0;
 }

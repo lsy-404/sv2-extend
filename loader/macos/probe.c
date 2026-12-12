@@ -24,6 +24,7 @@ extern void loader_plugin_ui_register_runtimes(int,int);
 extern int loader_host_data_install_from_environment(void);
 extern const char *loader_host_data_directory(void);
 extern void loader_apply_pending_plugin_updates(void);
+extern void loader_install_plugin_scripts(const char *);
 extern int loader_lua_call_gate_install(void);
 extern int loader_javascript_gate_install(void);
 extern int loader_voice_host_install(void);
@@ -31,7 +32,6 @@ extern int loader_http_capability_install(void);
 extern int loader_export_host_install(void);
 extern int loader_audio_host_install(void);
 extern int loader_audio_capability_install(void);
-extern int loader_remote_render_panel_install(void);
 extern void loader_lua_editor_autostart(void);
 extern void loader_auto_script_start(void);
 extern int network_gate_set(int blocked);
@@ -96,7 +96,6 @@ static void initialize(void *context) {
     log_message(loader_export_host_install()==0?"export-native-ready":"export-native-unavailable");
     log_message(loader_audio_capability_install()==0?"audio-capability-ready":"audio-capability-failed");
     log_message(loader_audio_host_install()==0?"audio-native-ready":"audio-native-unavailable");
-    log_message(loader_remote_render_panel_install()==0?"remote-render-panel-ready":"remote-render-panel-failed");
     const char *mcpPath=getenv("OPEN_SV2_MCP_PLUGIN");
     if(mcpPath) {
         void *module=dlopen(mcpPath,RTLD_NOW|RTLD_LOCAL);
@@ -133,6 +132,7 @@ __attribute__((constructor)) static void load_probe(void) {
     // Package transactions must finish before their code can be retained by an
     // early entry. Normal initialization never swaps an already mapped module.
     loader_apply_pending_plugin_updates();
+    loader_install_plugin_scripts(bootstrapApi.host_data_directory);
     if(loader_bootstrap_plugin_packages(&bootstrapApi)!=LOADER_OK){fputs("PLUGIN_BOOTSTRAP host-initialization-refused=1\n",stderr);_exit(78);}
     log_message("constructor-entered");
     dispatch_async_f(dispatch_get_main_queue(), NULL, initialize);

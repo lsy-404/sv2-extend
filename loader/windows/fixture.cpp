@@ -34,7 +34,7 @@ int wmain(int argc,wchar_t **argv){
  checks["privateMethodNotPublic"]=api->register_capability_provider("bad.account",[](const char*,const char*,loader_json_completion,void*,void*){},nullptr,"{\"methods\":[\"account.switch\"]}")==LOADER_ERR_INVALID;
  auto call=[&](const char *method,const char *arguments){response=nullptr;api->request_capability_json(method,arguments,complete,nullptr);return response;};
  auto package=[&](const char *id){auto snapshot=call("runtime.capabilities","{}");for(auto &entry:snapshot["result"]["packages"])if(entry["id"]==id)return entry;return json::object();};
- checks["loaderDeclaresCapabilities"]=call("runtime.capabilities","{}")["result"]["loader"]["version"]=="0.13.0";
+ checks["loaderDeclaresCapabilities"]=call("runtime.capabilities","{}")["result"]["loader"]["version"]=="0.13.1";
  checks["cleanProfileCapability"]=false;
  auto capabilities=call("runtime.capabilities","{}");
  for(const auto &capability:capabilities["result"]["loader"]["capabilities"])

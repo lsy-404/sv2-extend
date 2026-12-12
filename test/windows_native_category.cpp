@@ -93,8 +93,8 @@ int main() {
  if (sync(duplicate, 2, true) || std::strcmp(categories[1].title, "Example")) return 5;
  if (!sync(first + 1, 1, true) || categories[1].present) return 6;
  panes.clear(); std::strcpy(categories[1].id, "sv2.mcp"); categories[1].present = false; categories[2].present = false;
- Entry next[] = {{"boxy.sv2", "Boxy", true}, {"sv2.mcp", "MCP", true}};
- if (!sync(next, 2, true) || std::strcmp(categories[1].id, "sv2.mcp") || std::strcmp(categories[2].id, "boxy.sv2")) return 14;
+ Entry next[] = {{"example.plugin", "Example", true}, {"sv2.mcp", "MCP", true}};
+ if (!sync(next, 2, true) || std::strcmp(categories[1].id, "sv2.mcp") || std::strcmp(categories[2].id, "example.plugin")) return 14;
  char ids[32][32]{}; Entry full[32]{};
  std::strcpy(ids[0], "sv2.mcp");
  for (int i = 1; i < 32; ++i) std::snprintf(ids[i], sizeof ids[i], "plugin.%d", i);

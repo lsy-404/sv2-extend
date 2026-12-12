@@ -64,7 +64,7 @@ static void dispatch(const char *method,const char *raw,loader_json_completion d
  }
  if(name=="test.category.change") {
   if(args.size()!=2||!args.contains("id")||!args["id"].is_string()||!args.contains("open")||!args["open"].is_boolean()){reply(done,context,fail("INVALID_ARGUMENT"));return;}
-  auto id=args["id"].get<std::string>();if(id!=""&&id!="boxy.sv2"&&id!="sv2.mcp"&&id!="test.category.fixture"){reply(done,context,fail("INVALID_ARGUMENT"));return;}
+  auto id=args["id"].get<std::string>();bool found=id.empty();for(const auto &entry:native_panel::categories())if(entry.id==id)found=true;if(!found){reply(done,context,fail("INVALID_ARGUMENT"));return;}
   bool accepted=SV2_TEST_CATEGORY_CHANGE(id.c_str(),args["open"].get<bool>());reply(done,context,accepted?ok():fail("NATIVE_CATEGORY_UNAVAILABLE"));return;
  }
  if(name=="test.category.state") {

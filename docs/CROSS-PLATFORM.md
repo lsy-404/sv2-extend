@@ -98,7 +98,7 @@ lua test/script_voice_project_contract.lua
 
 ## 运行与安装
 
-解压完整的 `SV2-Extend-Windows-x64-*.zip`，双击其中的 `ExtendLauncher.exe`。找不到官方程序时，选择 `synthv-studio.exe`。初次启用宿主联网控制需要管理员确认。配置和已安装的插件位于 `%LOCALAPPDATA%\SV2Extend\Profile`。
+解压完整的 `Extend-Loader-*-Windows-x64.zip`，双击其中的 `ExtendLauncher.exe`。找不到官方程序时，选择 `synthv-studio.exe`。初次启用宿主联网控制需要管理员确认。配置和已安装的插件位于 `%LOCALAPPDATA%\SV2Extend\Profile`。
 
 打开受管宿主右侧的 **Extend → 安装或更新插件…**，选择下载的 `.sve` 文件。保持文件原样，无需解压插件。多个插件可以依次选择，退出宿主并重新打开 Extend 后一同生效。升级使用同一 ID 的更高版本，旧版保留在配置目录的 `plugin-backups` 中。
 

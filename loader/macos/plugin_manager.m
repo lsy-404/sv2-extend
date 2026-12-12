@@ -49,6 +49,51 @@ static NSDictionary *manifest(NSString *package){NSDictionary *m=readJSON([packa
  if(m[@"updateURL"]&&!sourceURL(m[@"updateURL"]))return nil;
  NSString *binary=[package stringByAppendingPathComponent:m[@"nativeLibrary"]];if(!ordinary(binary,NO)||!nativeDylib(binary)||![binary.stringByResolvingSymlinksInPath hasPrefix:[package.stringByResolvingSymlinksInPath stringByAppendingString:@"/"]])return nil;return m;}
 static NSArray *installed(void){NSString *base=folder(@"plugins");if(!base)return @[];NSMutableArray *items=[NSMutableArray array];for(NSString *name in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:base error:NULL] sortedArrayUsingSelector:@selector(compare:)]){if([name hasPrefix:@"."])continue;NSString *path=[base stringByAppendingPathComponent:name];if(!ordinary(path,YES))continue;NSDictionary *m=manifest(path);if(m){NSMutableDictionary *item=[m mutableCopy];item[@"directory"]=name;[items addObject:item];}}return items;}
+static void message(NSString *text);
+static NSString *const scriptMarker=@"-- SV2 Extend managed plugin script\n";
+static BOOL managedScript(NSString *path){
+ struct stat st;if(!ordinary(path,NO)||lstat(path.fileSystemRepresentation,&st)||st.st_size>1024*1024)return NO;
+ NSData *data=[NSData dataWithContentsOfFile:path];NSData *marker=[scriptMarker dataUsingEncoding:NSUTF8StringEncoding];
+ return data.length>=marker.length&&!memcmp(data.bytes,marker.bytes,marker.length);
+}
+static NSString *luaLiteral(NSString *value){
+ NSMutableString *result=[NSMutableString stringWithString:@"\""];
+ NSData *bytes=[value dataUsingEncoding:NSUTF8StringEncoding];const unsigned char *p=bytes.bytes;
+ for(NSUInteger i=0;i<bytes.length;i++)[result appendFormat:@"\\%03u",p[i]];
+ [result appendString:@"\""];return result;
+}
+void loader_install_plugin_scripts(const char *raw){
+ NSString *data=raw?@(raw):[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Dreamtonics/Synthesizer V Studio 2"];
+ NSString *scripts=[data stringByAppendingPathComponent:@"scripts"],*base=folder(@"plugins");
+ if(!base||!ordinary(scripts,YES)||![scripts isEqual:scripts.stringByResolvingSymlinksInPath])return;
+ if(loader_acquire_profile_exclusive("opensv2.loader.plugin-manager","install-scripts")!=LOADER_OK)return;
+ @try {
+  NSMutableSet *wanted=[NSMutableSet set];NSUInteger index=0;
+  for(NSDictionary *item in installed()){
+   if(item[@"enabled"]&&![item[@"enabled"] boolValue])continue;
+   NSString *directory=item[@"directory"];if(!identifier(directory))continue;
+   NSString *source=[[base stringByAppendingPathComponent:directory] stringByAppendingPathComponent:@"scripts"];
+   if(!ordinary(source,YES)||![source isEqual:source.stringByResolvingSymlinksInPath])continue;
+   for(NSString *name in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:source error:NULL] sortedArrayUsingSelector:@selector(compare:)]){
+    if(![name.pathExtension isEqual:@"lua"])continue;
+    NSString *file=[source stringByAppendingPathComponent:name];struct stat st;
+    if(!ordinary(file,NO)||lstat(file.fileSystemRepresentation,&st)||st.st_size>1024*1024)continue;
+    NSString *entry=[NSString stringWithFormat:@"opensv2-plugin-%lu.lua",(unsigned long)index++];
+    [wanted addObject:entry];NSString *target=[scripts stringByAppendingPathComponent:entry];
+    struct stat existing;if(lstat(target.fileSystemRepresentation,&existing)==0&&!managedScript(target))continue;
+    NSString *relative=[NSString stringWithFormat:@"/plugins/%@/scripts/%@",directory,name];
+    NSString *wrapper=[NSString stringWithFormat:@"%@dofile(assert(os.getenv('OPEN_SV2_LOADER_DATA_DIR'))..%@)\n",scriptMarker,luaLiteral(relative)];
+    NSData *content=[wrapper dataUsingEncoding:NSUTF8StringEncoding];
+    if(![content writeToFile:target options:NSDataWritingAtomic error:NULL])message(@"插件脚本入口无法保存。");
+   }
+  }
+  for(NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:scripts error:NULL]){
+   if([name hasPrefix:@"opensv2-plugin-"]&&[name.pathExtension isEqual:@"lua"]&&![wanted containsObject:name]){
+    NSString *path=[scripts stringByAppendingPathComponent:name];if(managedScript(path))[NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+   }
+  }
+ } @finally {loader_release_profile_exclusive("opensv2.loader.plugin-manager","install-scripts");}
+}
 static NSArray *removals(void){NSString *base=folder(@"plugin-removals");if(!base)return @[];NSMutableArray *items=[NSMutableArray array];for(NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:base error:NULL]){if(![name.pathExtension isEqual:@"json"])continue;NSDictionary *item=readJSON([base stringByAppendingPathComponent:name]);if(identifier(item[@"id"])&&[name isEqual:[item[@"id"] stringByAppendingString:@".json"]]&&identifier(item[@"directory"])&&identifier(item[@"backup"])&&[item[@"name"] isKindOfClass:NSString.class]&&version(item[@"version"])&&[item[@"manifestSHA256"] isKindOfClass:NSString.class]&&[item[@"manifestSHA256"] length]==64&&!builtIn(item[@"id"]))[items addObject:item];}return items;}
 static NSArray *pending(void){NSString *base=folder(@"plugin-pending");if(!base)return @[];NSMutableArray *items=[NSMutableArray array];for(NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:base error:NULL]){NSString *p=[base stringByAppendingPathComponent:name];if(identifier(name)&&ordinary(p,YES)){NSDictionary *m=manifest([p stringByAppendingPathComponent:@"package"]);if(m)[items addObject:@{@"id":m[@"id"],@"name":m[@"name"],@"version":m[@"version"],@"operation":@"install"}];}}for(NSDictionary *m in removals())[items addObject:@{@"id":m[@"id"],@"name":m[@"name"],@"version":m[@"version"],@"operation":@"remove"}];return items;}
 NSString *loader_plugin_manager_error_message(NSString *code){NSDictionary *messages=@{@"PLUGIN_HTTP_DENIED":@"Extend 已禁止该类扩展请求，请检查联网控制。",@"PLUGIN_DOWNLOAD_FAILED":@"下载未完成，请检查网络后重试。",@"PLUGIN_HTTP_FAILED":@"插件源暂时不可用。",@"PLUGIN_DIRECT_URL_REQUIRED":@"插件源需要提供直接下载链接。",@"PLUGIN_HASH_MISMATCH":@"插件包校验失败，未安装。",@"PLUGIN_METADATA_INVALID":@"插件发布信息格式不正确。",@"PLUGIN_SOURCE_INVALID":@"请输入有效的 HTTPS 发布信息链接。",@"PACKAGE_IDENTITY_MISMATCH":@"下载包与发布的插件或版本不一致。",@"BUILTIN_REQUIRES_LOADER_UPDATE":@"内置插件请随 Loader 一起更新。",@"PLUGIN_VERSION_NOT_NEWER":@"已有相同或更新的插件版本。",@"PLUGIN_UPDATE_ALREADY_PENDING":@"已有待安装版本，请先重新启动。",@"PLUGIN_GUARD_ACTIVE":@"当前插件有启动保护，已保留原包。",@"PLUGIN_MANAGER_BUSY":@"正在处理插件，请稍后重试。",@"PLUGIN_LIMIT_REACHED":@"已达到当前插件数量上限。",@"PACKAGE_PATH_REJECTED":@"插件包包含不允许的文件路径或链接。",@"PACKAGE_MANIFEST_INVALID":@"插件包格式或当前平台不兼容。",@"PLUGIN_STORAGE_UNAVAILABLE":@"插件数据目录不可写。"};return messages[code]?:@"操作未完成，请检查插件包和数据目录。";}

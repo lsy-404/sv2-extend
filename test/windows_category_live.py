@@ -94,9 +94,11 @@ try:
     before = state()
     print('Host geometry:', json.dumps({key: before[key] for key in ('hostClientWidth', 'hostClientHeight', 'hostDpi', 'guards')}, ensure_ascii=False))
     assert before['nativePrepared'] and before['editorReady']
-    assert {'', 'boxy.sv2', 'sv2.mcp', 'test.category.fixture'} <= {entry['id'] for entry in before['categories']}
+    plugin = next(item['id'] for item in before['categories']
+                  if item['id'] not in ('', 'sv2.mcp', 'test.category.fixture') and item['visible'])
+    assert {'', plugin, 'sv2.mcp', 'test.category.fixture'} <= {entry['id'] for entry in before['categories']}
     tool('sv_read_editor', {})
-    for identifier in ('', 'boxy.sv2', 'sv2.mcp', 'test.category.fixture'):
+    for identifier in ('', plugin, 'sv2.mcp', 'test.category.fixture'):
         tool('svext_test_category_change', {'id': identifier, 'open': True})
         opened.append(identifier)
         time.sleep(0.5)
@@ -108,7 +110,7 @@ try:
     for identifier in opened:
         category = next(item for item in all_open['categories'] if item['id'] == identifier)
         assert category['openKnown'] and category['open'] and pane(all_open, identifier)['visible']
-    for identifier in ('', 'boxy.sv2', 'sv2.mcp'):
+    for identifier in ('', plugin, 'sv2.mcp'):
         tool('svext_test_category_change', {'id': identifier, 'open': False})
         opened.remove(identifier)
         time.sleep(0.5)

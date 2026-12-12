@@ -16,7 +16,7 @@ macOS 的“从链接安装”接受 HTTPS 发布信息 JSON。
 {
   "id": "example.hello",
   "version": "1.0.1",
-  "downloadURL": "https://example.com/hello-1.0.1.sve",
+  "downloadURL": "https://example.com/Extend-Hello-1.0.1.sve",
   "sha256": "64位小写十六进制SHA256"
 }
 ```
@@ -32,3 +32,11 @@ macOS 删除独立插件先排入队列，重启前可以取消；重启后将�
 持久启动联网 guard 用于崩溃恢复时在下一次宿主 main 前请求阻断。损坏或不安全的策略文件按阻断处理；它不等于完整联网隔离验证。
 
 Windows 从受管宿主的 Extend 面板安装本地包。更新时核对已确认的归档和旧版清单。启动保护无法应用时不会启用依赖它的版本。macOS 的链接更新和移除仅在对应菜单中提供。
+
+## 打包脚本入口
+
+使用 `python3 sdk/package_sve.py --out dist --resources resources macos windows` 合并平台目录，各目录须提供同一插件的清单及其声明的文件。默认输出 `Extend-<插件名>-<版本>.sve`。可用 `--name` 指定简短文件名。
+
+`--resources` 目录下的 `scripts/*.lua` 提供宿主菜单入口，`lua/*.lua` 提供插件模块。脚本可从 `OPEN_SV2_LOADER_DATA_DIR` 获取当前配置目录，模块位于该目录的 `plugins/<id>/lua`。Windows 会在内部 Lua 运行时启动后执行 `runtime/startup.lua`。单个脚本上限为 1 MiB。
+
+原生插件可导出 `loader_plugin_script_v1`。启用并初始化成功后，脚本用 `Extend.request("plugin.<id>/<method>", arguments)` 调用该插件。回调接收方法名和 JSON 对象字符串，返回 UTF-8 JSON，结构为 `{"ok":true,"result":{}}` 或 `{"ok":false,"error":{"code":"..."}}`。

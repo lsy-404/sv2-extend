@@ -8,21 +8,6 @@ function main()
   local modules = root:gsub('\\','/') .. '/Local/SV2Extend/EditorLua/'
   package.path = modules .. '?.lua;' .. package.path
   require('editor_provider')
-  if os.getenv('OPEN_SV2_AUTO_SCRIPT') == 'VoiceRender' then
-    require('voicerender').run(true)
-    return
-  end
-  local extend = require('sv2_extend')
-  local function pollRemote()
-    SV:setTimeout(500, pollRemote)
-    local result = extend.request('remote.take_start', {})
-    if result and result.start then
-      local ok, why = pcall(function() require('remote_render').run(true) end)
-      if not ok then
-        extend.request('remote.status', {text='启动失败：' .. tostring(why)})
-        extend.request('remote.status', {stopped=true})
-      end
-    end
-  end
-  pollRemote()
+  local startup = modules .. 'plugin-startup.lua'
+  pcall(dofile, startup)
 end

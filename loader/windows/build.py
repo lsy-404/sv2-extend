@@ -20,7 +20,7 @@ lua_objects=[]
 for unit in sorted((source.parent/'packages/vendor/lua').glob('*.c')):
     obj=out/('lua-'+unit.stem+'.o');run('g++','-x','c++','-std=c++17','-O2','-c',unit,'-o',obj);lua_objects.append(obj)
 pico=out/'picohttpparser.o';run('gcc','-O2','-c',source.parent/'packages/vendor/picohttpparser/picohttpparser.c','-o',pico)
-run('g++',*flags,'-shared',source/'core.cpp',source.parent/'render_project.cpp',source/'editor_gate.cpp',source/'editor_autostart.cpp',source/'javascript_gate.cpp',source/'voice_adapter.cpp',*hook_objects,*lua_objects,pico,'-o',out/'ExtendCore.dll','-luser32','-lgdi32','-ladvapi32','-lshell32','-lole32','-loleaut32','-liphlpapi','-lws2_32','-luuid','-lbcrypt','-lwinhttp','-Wl,--dynamicbase,--nxcompat')
+run('g++',*flags,'-shared',source/'core.cpp',source/'editor_gate.cpp',source/'editor_autostart.cpp',source/'javascript_gate.cpp',source/'voice_adapter.cpp',*hook_objects,*lua_objects,pico,'-o',out/'ExtendCore.dll','-luser32','-lgdi32','-ladvapi32','-lshell32','-lole32','-loleaut32','-liphlpapi','-lws2_32','-luuid','-lbcrypt','-lwinhttp','-Wl,--dynamicbase,--nxcompat')
 run('windres','-I',source,'-i',source/'launcher.rc','-o',out/'launcher-resource.o')
 run('g++',*flags,'-municode','-mwindows',source/'launcher.cpp',out/'launcher-resource.o','-o',out/'ExtendLauncher.exe','-ladvapi32','-lshell32','-lole32','-loleaut32','-luuid','-lbcrypt','-Wl,--dynamicbase,--nxcompat')
 run('g++',*flags,'-municode',source/'network_helper.cpp','-o',out/'network-helper.exe','-lshell32','-lole32','-loleaut32','-luuid','-Wl,--dynamicbase,--nxcompat')
@@ -48,18 +48,4 @@ report={'platform':'windows-x86_64','crossCompiled':os.name!='nt','runtimeVerifi
 resources=out/'EditorLua';resources.mkdir(exist_ok=True)
 for name in ['sv2_extend.lua','sv2_extend_json.lua','editor_provider.lua','windows_runtime.lua']:
     shutil.copyfile(source.parents[1]/'plugins/lua-extend/lua'/name,resources/name)
-for name in ['remote_render.lua','remote_render_core.lua','voicerender.lua']:
-    shutil.copyfile(source.parents[1]/'plugins/remote-render'/name, resources/name)
-for module, title in [('remote_render', 'Remote Render'), ('voicerender', 'VoiceRender')]:
-    (resources/('opensv2-'+module+'.lua')).write_text(f"""function getClientInfo()
-  return {{name='{title}',author='SV2 Extend',category='SV2 Extend',versionNumber=1,minEditorVersion=0x020300}}
-end
-
-function main()
-  local root = os.getenv('OPEN_SV2_HOST_DATA_DIR')
-  if not root then SV:showMessageBox('{title}', 'Start the editor through Extend Loader.'); SV:finish(); return end
-  package.path = root:gsub('\\\\','/') .. '/Local/SV2Extend/EditorLua/?.lua;' .. package.path
-  require('{module}').run()
-end
-""", encoding='utf-8')
 subprocess.run([os.sys.executable,str(source.parents[1]/'plugins/sv2-mcp/windows/build.py'),'--out',str(out),'--compiler',args.prefix+'g++'],check=True)
