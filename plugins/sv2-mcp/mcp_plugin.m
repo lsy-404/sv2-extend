@@ -87,7 +87,7 @@ static void handle(const char *body,size_t length,loader_json_completion complet
     if(!requestID){if([method hasPrefix:@"notifications/"]){complete(NULL,0,completionContext);return;}sendError(nil,-32600,@"Request id required",complete,completionContext);return;}
     if((![requestID isKindOfClass:NSString.class] && ![requestID isKindOfClass:NSNumber.class]) || CFGetTypeID((__bridge CFTypeRef)requestID)==CFBooleanGetTypeID()){sendError(nil,-32600,@"Invalid request id",complete,completionContext);return;}
     if(request[@"params"] && ![request[@"params"] isKindOfClass:NSDictionary.class]){sendError(requestID,-32602,@"Parameters must be an object",complete,completionContext);return;}
-    if([method isEqualToString:@"initialize"]){NSString *version=request[@"params"][@"protocolVersion"];if(![@[@"2025-11-25",@"2025-06-18",@"2025-03-26"] containsObject:version])version=@"2025-11-25";sendJSON(@{@"jsonrpc":@"2.0",@"id":requestID,@"result":@{@"protocolVersion":version,@"capabilities":@{@"tools":@{@"listChanged":@NO}},@"serverInfo":@{@"name":@"sv2-mcp",@"version":@"0.3.0"}}},complete,completionContext);return;}
+    if([method isEqualToString:@"initialize"]){NSString *version=request[@"params"][@"protocolVersion"];if(![@[@"2025-11-25",@"2025-06-18",@"2025-03-26"] containsObject:version])version=@"2025-11-25";sendJSON(@{@"jsonrpc":@"2.0",@"id":requestID,@"result":@{@"protocolVersion":version,@"capabilities":@{@"tools":@{@"listChanged":@NO}},@"serverInfo":@{@"name":@"sv2-mcp",@"version":@"0.3.3"}}},complete,completionContext);return;}
     if([method isEqualToString:@"ping"]){sendJSON(@{@"jsonrpc":@"2.0",@"id":requestID,@"result":@{}},complete,completionContext);return;}
     NSString *editorMethod;NSDictionary *arguments=@{};
     if([method isEqualToString:@"tools/list"])editorMethod=@"capabilities";
@@ -119,7 +119,7 @@ int loader_plugin_init_v1(const loader_api_v1 *api) {
  NSMutableArray *fields=[NSMutableArray arrayWithObjects:@{@"key":@"enabled",@"title":@"启用 MCP",@"type":@"boolean",@"default":@YES},@{@"key":@"showEndpoint",@"title":@"侧栏显示连接地址",@"type":@"boolean",@"default":@NO},nil];
  NSDictionary *titles=@{@"sv_status":@"读取服务状态",@"sv_read_editor":@"读取工程与选区",@"sv_read_voicebank":@"读取当前声库",@"sv_project_voicebanks":@"读取工程声库",@"sv_list_voicebanks":@"读取声库列表",@"sv_select_voicebank":@"切换声库",@"sv_set_note_pitch":@"修改音符音高",@"sv_read_pitch_range":@"读取音高曲线",@"sv_set_pitch_curve":@"修改音高曲线",@"sv_export_snapshot":@"读取导出状态",@"sv_export_wav":@"开始导出",@"sv_export_status":@"查询导出任务",@"sv_export_cancel":@"取消导出任务",@"sv_create_group":@"创建音符组",@"sv_remove_group":@"删除音符组",@"sv_add_note":@"添加音符",@"sv_remove_note":@"删除音符"};
  for(NSDictionary *tool in toolDefinitions())[fields addObject:@{@"key":[@"tool." stringByAppendingString:tool[@"name"]],@"title":titles[tool[@"name"]]?:tool[@"name"],@"detail":tool[@"name"],@"section":@"MCP 工具",@"type":@"boolean",@"default":@YES}];
- NSDictionary *descriptor=@{@"id":@"opensv2.mcp",@"name":@"SV2 MCP",@"version":@"0.3.0",@"icon":@(OPENSV2_ICON_MCP),@"status":@"正在启动",@"sidebar":@{@"title":@"SV2 MCP",@"rows":@[]},@"settings":fields};
+ NSDictionary *descriptor=@{@"id":@"opensv2.mcp",@"name":@"SV2 MCP",@"version":@"0.3.3",@"icon":@(OPENSV2_ICON_MCP),@"status":@"正在启动",@"sidebar":@{@"title":@"SV2 MCP",@"rows":@[]},@"settings":fields};
  NSData *data=[NSJSONSerialization dataWithJSONObject:descriptor options:0 error:NULL];NSString *encoded=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];
  return loader->register_plugin_ui(encoded.UTF8String,updateUI,NULL);
 }

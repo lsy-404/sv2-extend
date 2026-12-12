@@ -16,6 +16,7 @@ extern int loader_host_navigation_install(void);
 extern int loader_register_host_navigation_handler(const char*,loader_host_navigation_handler,void*);
 extern int loader_unregister_host_navigation_handler(const char*,loader_host_navigation_handler,void*);
 extern void loader_load_plugin_packages(const loader_api_v1*);
+extern int loader_has_enabled_plugin_package(const char*);
 extern int loader_bootstrap_plugin_packages(const loader_bootstrap_api_v1*);
 extern int loader_register_plugin_ui(const char*,loader_plugin_ui_event,void*);
 extern int loader_unregister_plugin_ui(const char*,void*);
@@ -98,7 +99,7 @@ static void initialize(void *context) {
     log_message(loader_audio_capability_install()==0?"audio-capability-ready":"audio-capability-failed");
     log_message(loader_audio_host_install()==0?"audio-native-ready":"audio-native-unavailable");
     const char *mcpPath=getenv("OPEN_SV2_MCP_PLUGIN");
-    if(mcpPath) {
+    if(mcpPath && !loader_has_enabled_plugin_package("sv2.mcp")) {
         void *module=dlopen(mcpPath,RTLD_NOW|RTLD_LOCAL);
         if(module){loader_plugin_init_v1_fn entry=(loader_plugin_init_v1_fn)dlsym(module,"loader_plugin_init_v1");log_message(entry && entry(&api)==0?"sv2-mcp-plugin-ready":"sv2-mcp-plugin-failed");}
         else log_message("sv2-mcp-module-load-failed");

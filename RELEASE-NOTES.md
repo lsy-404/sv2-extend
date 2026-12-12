@@ -8,6 +8,10 @@ Hold Option when opening the Loader. Click **单次登录…** and confirm **开
 
 Use **结束单次登录并恢复原版** in that menu or quit the selected SV2 and approve the switch back to the original app. Use **恢复原版…** if you force-quit the Loader. Normal launches leave the default app unchanged.
 
+## Plugin controls
+
+Use **上移** and **下移** in Extend to reorder the plugin list and sidebar buttons. Each profile remembers its order. Plugins can also show the shared host, local HTTP and external HTTP controls.
+
 ## Fixes
 
 - Sign-in has its own button in Settings. The Loader checks which copy macOS will open before requesting a temporary change.
@@ -21,7 +25,7 @@ Use **结束单次登录并恢复原版** in that menu or quit the selected SV2 
 | `Extend-Loader-0.13.4-Windows-x64.zip` | Extract the entire folder and open `ExtendLauncher.exe`. Host network control requires administrator approval. |
 | `Extend-Lua-1.2.0.sve` | Lua Extend, for the host Lua API |
 | `Extend-JS-1.2.0.sve` | JS Extend, for the host JavaScript API |
-| `Extend-MCP-0.3.2.sve` | MCP for Windows x64. The macOS Loader includes MCP. |
+| `Extend-MCP-0.3.3.sve` | One package for Windows x64 and macOS. On macOS, the installed module replaces the built-in service while enabled and keeps your tool permissions. |
 
 ## Script modules
 

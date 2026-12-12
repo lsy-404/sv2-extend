@@ -3,6 +3,7 @@ Extend 原生分类与插件面板
 用户界面
 - 右侧工具栏中，设置齿轮下方是独立的 Extend 分类（描边扩展图标）。
 - Extend 管理入口显示已注册插件和“显示右侧面板入口”；功能设置位于各插件自己的面板。
+- 在 Extend 面板使用“上移”或“下移”调整插件顺序。管理列表和右侧工具栏共用当前配置的顺序，宿主自带入口和 Extend 本身的位置固定。
 - 每个插件注册 id 都有独立的右侧工具栏入口及面板，可以同时展开多个插件面板。
 - 隐藏入口会关闭对应面板，但不卸载插件或停止 MCP；恢复后可再次打开。
 - 运行中注册会新增入口；注销会关闭面板并移除入口。插件状态、面板行和按钮通过 Loader API 更新。
@@ -27,7 +28,8 @@ Loader 启动时扫描 plugin.json，使用 dlopen 在宿主内加载并调用 l
 抽象 API
 loader_api.h 的 append-only register_plugin_ui / update_plugin_ui / unregister_plugin_ui。
 插件检查 struct_size 和 LOADER_CAP_PLUGIN_UI；注册、更新、注销及事件回调均在主线程。
-描述：id/name/version/status，sidebar{title,rows}，settings[]。
+描述：id/name/version/status，sidebar{title,rows,rowsBeforeSettings?,networkControls?}，settings[]。
+将 sidebar.networkControls 设为布尔值 true，可在面板底部显示与 Extend 同步的宿主联网、本机 HTTP 与外部 HTTP 控制。Loader 处理这些操作，插件无需注册对应的动作或保存副本。
 行：{type:"label",text:"..."} 或 {type:"button",id:"refresh",text:"刷新"}。
 设置：boolean、choice（choices 字符串数组）、integer（minimum/maximum）、text。
 注册后及设置保存后收到 kind:"settings",settings:{...}；按钮收到 kind:"action",action:"..."。

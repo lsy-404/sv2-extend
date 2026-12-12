@@ -78,17 +78,20 @@ int loader_bootstrap_plugin_packages(const loader_bootstrap_api_v1 *api){
  for(NSString *owner in required)if(![ready containsObject:owner])return bootstrapResult;
  bootstrapResult=LOADER_OK;return bootstrapResult;
 }
+int loader_has_enabled_plugin_package(const char *raw){
+ if(!raw||!bootstrapAttempted||bootstrapResult!=LOADER_OK)return 0;NSString *identifier=@(raw);for(NSDictionary *package in packages)if([package[@"definition"][@"id"] isEqual:identifier])return 1;return 0;
+}
 void loader_load_plugin_packages(const loader_api_v1 *api){
  if(!NSThread.isMainThread||normalAttempted)return;normalAttempted=YES;
  if(!bootstrapAttempted||bootstrapResult!=LOADER_OK){api->log("plugin-packages-bootstrap-not-ready");return;}
  for(NSDictionary *package in packages){
-  NSDictionary *definition=package[@"definition"];NSString *title=definition[@"name"],*version=definition[@"version"];
+  NSDictionary *definition=package[@"definition"];NSString *title=definition[@"name"],*version=definition[@"version"],*uiID=[definition[@"id"] isEqual:@"sv2.mcp"]?@"opensv2.mcp":definition[@"id"];
   void *module=moduleFor(package);if(!module){api->log("plugin-package-module-load-failed");continue;}
   loader_plugin_init_v1_fn entry=(loader_plugin_init_v1_fn)dlsym(module,"loader_plugin_init_v1");int result=entry?entry(api):LOADER_ERR_INVALID;
   if(result==LOADER_OK){void *script=dlsym(module,"loader_plugin_script_v1");if(script){if(!scriptEntries)scriptEntries=[NSMutableDictionary dictionary];scriptEntries[definition[@"id"]]=[NSValue valueWithPointer:script];}}
-  BOOL registered=NO;for(NSDictionary *item in loader_plugin_ui_call(@"ui.snapshot",@{})[@"result"][@"plugins"])if([item[@"id"] isEqual:definition[@"id"]])registered=YES;
-  if(!registered){NSDictionary *ui=@{@"id":definition[@"id"],@"name":title,@"version":version,@"status":result==0?@"已就绪":@"初始化失败",@"sidebar":@{@"title":title,@"rows":@[@{@"type":@"label",@"text":result==0?@"插件已加载到宿主":@"插件初始化失败；模块保留至宿主退出"}]},@"settings":@[]};NSData *json=[NSJSONSerialization dataWithJSONObject:ui options:0 error:NULL];NSString *text=[[NSString alloc]initWithData:json encoding:NSUTF8StringEncoding];api->register_plugin_ui(text.UTF8String,NULL,module);}
-  if(loader_plugin_ui_apply_icon_defaults(definition[@"id"],definition)!=LOADER_OK)
+  BOOL registered=NO;for(NSDictionary *item in loader_plugin_ui_call(@"ui.snapshot",@{})[@"result"][@"plugins"])if([item[@"id"] isEqual:uiID])registered=YES;
+  if(!registered){NSDictionary *ui=@{@"id":uiID,@"name":title,@"version":version,@"status":result==0?@"已就绪":@"初始化失败",@"sidebar":@{@"title":title,@"rows":@[@{@"type":@"label",@"text":result==0?@"插件已加载到宿主":@"插件初始化失败；模块保留至宿主退出"}]},@"settings":@[]};NSData *json=[NSJSONSerialization dataWithJSONObject:ui options:0 error:NULL];NSString *text=[[NSString alloc]initWithData:json encoding:NSUTF8StringEncoding];api->register_plugin_ui(text.UTF8String,NULL,module);}
+  if(loader_plugin_ui_apply_icon_defaults(uiID,definition)!=LOADER_OK)
    api->log("plugin-package-icon-invalid");
   api->log(result==0?"plugin-package-resident-ready":"plugin-package-entry-failed");
  }

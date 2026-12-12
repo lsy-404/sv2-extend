@@ -17,6 +17,7 @@
 @end
 static NSMutableDictionary<NSString*,ExtendUIPlugin*> *plugins;
 static NSMutableDictionary *preferences;
+static NSArray<NSString *> *categoryOrder;
 static NSString *preferenceFile,*persistenceError;
 static uint64_t generation=1;
 static NSDictionary *fail(NSString *code){return @{@"ok":@NO,@"error":@{@"code":code}};}
@@ -35,6 +36,7 @@ static BOOL fieldValue(NSDictionary *field,id value){
 }
 static BOOL sidebar(id v){
  if(![v isKindOfClass:NSDictionary.class]||!text(v[@"title"],128)||![v[@"rows"] isKindOfClass:NSArray.class]||[v[@"rows"] count]>32)return NO;
+ if(v[@"networkControls"]&&!boolean(v[@"networkControls"]))return NO;
  id before=v[@"rowsBeforeSettings"];if(before&&(![before isKindOfClass:NSNumber.class]||boolean(before)||CFNumberIsFloatType((__bridge CFNumberRef)before)||[before longLongValue]<0||[before unsignedLongLongValue]>[v[@"rows"] count]))return NO;
  NSMutableSet *actions=[NSMutableSet new];
  for(id row in v[@"rows"]){if(![row isKindOfClass:NSDictionary.class]||!text(row[@"text"],512))return NO;
@@ -69,6 +71,8 @@ int loader_plugin_ui_install(void){
   NSData *data=[NSData dataWithContentsOfFile:preferenceFile];id value=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
   if(![value isKindOfClass:NSDictionary.class]||![value[@"schema"] isEqual:@1]||boolean(value[@"schema"])||![value[@"plugins"] isKindOfClass:NSDictionary.class]||[value[@"plugins"] count]>128){persistenceError=@"UI_PREFERENCES_INVALID";return LOADER_OK;}
   for(id key in value[@"plugins"]){id item=value[@"plugins"][key];if(!name(key)||![item isKindOfClass:NSDictionary.class]||!boolean(item[@"visible"])||![item[@"settings"] isKindOfClass:NSDictionary.class]){persistenceError=@"UI_PREFERENCES_INVALID";return LOADER_OK;}}
+  id order=value[@"categoryOrder"];
+  if(order){if(![order isKindOfClass:NSArray.class]||[order count]>128){persistenceError=@"UI_PREFERENCES_INVALID";return LOADER_OK;}NSMutableSet *seen=[NSMutableSet set];for(id identifier in order){if(!name(identifier)||[seen containsObject:identifier]){persistenceError=@"UI_PREFERENCES_INVALID";return LOADER_OK;}[seen addObject:identifier];}categoryOrder=[order copy];}
   preferences=[value[@"plugins"] mutableCopy];
  }else if(errno!=ENOENT)persistenceError=@"UI_STORAGE_UNAVAILABLE";
  return LOADER_OK;
@@ -97,16 +101,30 @@ int loader_plugin_ui_apply_icon_defaults(NSString *identifier,NSDictionary *defi
  if(![plugin.descriptor isEqual:next]){plugin.descriptor=next;generation++;}
  return LOADER_OK;
 }
-static NSDictionary *snapshot(void){NSDictionary *(*manager)(void)=dlsym(RTLD_DEFAULT,"loader_plugin_manager_snapshot");NSDictionary *managerState=manager?manager():@{};NSMutableArray *items=[NSMutableArray new];for(NSString *key in [plugins.allKeys sortedArrayUsingSelector:@selector(compare:)]){ExtendUIPlugin *p=plugins[key];NSMutableDictionary *item=[p.descriptor mutableCopy];item[@"visible"]=saved(key)?saved(key)[@"visible"]:@YES;item[@"values"]=values(p);[items addObject:item];}
+static NSMutableArray<NSString *> *orderedPluginIDs(void){
+ NSMutableArray *ordered=[NSMutableArray array];
+ for(NSString *key in categoryOrder)if(plugins[key])[ordered addObject:key];
+ if(!categoryOrder.count)for(NSString *key in @[@"opensv2.javascript-extend",@"opensv2.lua-extend",@"opensv2.mcp"])if(plugins[key])[ordered addObject:key];
+ for(NSString *key in [plugins.allKeys sortedArrayUsingSelector:@selector(compare:)])if(![ordered containsObject:key])[ordered addObject:key];
+ return ordered;
+}
+static NSDictionary *snapshot(void){NSDictionary *(*manager)(void)=dlsym(RTLD_DEFAULT,"loader_plugin_manager_snapshot");NSDictionary *managerState=manager?manager():@{};NSMutableArray *items=[NSMutableArray new];
+ for(NSString *key in orderedPluginIDs()){ExtendUIPlugin *p=plugins[key];NSMutableDictionary *item=[p.descriptor mutableCopy];item[@"visible"]=saved(key)?saved(key)[@"visible"]:@YES;item[@"values"]=values(p);[items addObject:item];}
  return @{@"generation":@(generation),@"manager":managerState,@"plugins":items,@"canPersist":@(!persistenceError),@"persistenceError":persistenceError?:@"",@"hostPid":@(getpid()),@"extendEntryVisible":saved(@"opensv2.extend")?saved(@"opensv2.extend")[@"visible"]:@YES};}
 static BOOL persist(NSMutableDictionary *next){if(persistenceError||!preferenceFile)return NO;
- NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"plugins":next} options:NSJSONWritingSortedKeys error:NULL];if(!data||data.length>262144)return NO;
+ NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"plugins":next,@"categoryOrder":categoryOrder?:@[]} options:NSJSONWritingSortedKeys error:NULL];if(!data||data.length>262144)return NO;
  if(![data writeToFile:preferenceFile options:NSDataWritingAtomic error:NULL])return NO;chmod(preferenceFile.fileSystemRepresentation,0600);preferences=next;return YES;}
 NSDictionary *loader_plugin_ui_call(NSString *method,NSDictionary *args){
  if(!NSThread.isMainThread)return fail(@"MAIN_THREAD_REQUIRED");loader_plugin_ui_install();if(![args isKindOfClass:NSDictionary.class])return fail(@"INVALID_ARGUMENT");
  if([method isEqual:@"ui.snapshot"]){if(args.count)return fail(@"INVALID_ARGUMENT");return success(snapshot());}
  if(![args[@"generation"] isKindOfClass:NSNumber.class]||boolean(args[@"generation"])||[args[@"generation"] unsignedLongLongValue]!=generation||[args[@"generation"] doubleValue]!=(double)generation)return fail(@"STALE_UI_GENERATION");
  if([method isEqual:@"ui.set_extend_visible"]){if(args.count!=2||!boolean(args[@"visible"]))return fail(@"INVALID_ARGUMENT");NSMutableDictionary *next=[preferences mutableCopy];next[@"opensv2.extend"]=@{@"visible":args[@"visible"],@"settings":@{}};if(!persist(next))return fail(@"UI_PREFERENCES_WRITE_FAILED");generation++;return success(snapshot());}
+ if([method isEqual:@"ui.move"]){
+  NSString *identifier=args[@"id"],*direction=args[@"direction"];if(args.count!=3||!name(identifier)||!plugins[identifier]||!name(direction)||![@[@"up",@"down"] containsObject:direction])return fail(@"INVALID_ARGUMENT");
+  NSMutableArray *order=orderedPluginIDs();
+  NSUInteger index=[order indexOfObject:identifier];NSInteger target=(NSInteger)index+([direction isEqual:@"up"]?-1:1);if(target<0||target>=(NSInteger)order.count)return fail(@"INVALID_ARGUMENT");
+  [order exchangeObjectAtIndex:index withObjectAtIndex:(NSUInteger)target];for(NSString *key in categoryOrder)if(order.count<128&&![order containsObject:key])[order addObject:key];NSArray *previous=categoryOrder;categoryOrder=[order copy];if(!persist([preferences mutableCopy])){categoryOrder=previous;return fail(@"UI_PREFERENCES_WRITE_FAILED");}generation++;return success(snapshot());
+ }
  NSString *identifier=args[@"id"];ExtendUIPlugin *plugin=[identifier isKindOfClass:NSString.class]?plugins[identifier]:nil;if(!plugin)return fail(@"PLUGIN_UI_NOT_FOUND");
  if([method isEqual:@"ui.action"]){if(args.count!=3||!name(args[@"action"]))return fail(@"INVALID_ARGUMENT");BOOL found=NO;for(NSDictionary *row in plugin.descriptor[@"sidebar"][@"rows"])if([row[@"type"] isEqual:@"button"]&&[row[@"id"] isEqual:args[@"action"]])found=YES;if(!found||!plugin.event)return fail(@"UI_ACTION_UNAVAILABLE");notify(plugin,@{@"kind":@"action",@"action":args[@"action"]});return success(snapshot());}
  NSMutableDictionary *next=[preferences mutableCopy];NSMutableDictionary *record=[(saved(identifier)?:@{@"visible":@YES,@"settings":@{}}) mutableCopy];

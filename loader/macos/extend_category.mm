@@ -14,6 +14,9 @@
 #include <string.h>
 #include <unordered_map>
 #include <string>
+#include <vector>
+#include <algorithm>
+#include <climits>
 #include <sys/stat.h>
 #include "../packages/builtin_icons.h"
 #include "../packages/panel_icon.h"
@@ -26,7 +29,7 @@ extern "C" const char *loader_host_data_directory(void);
 namespace {
 static intptr_t slide;
 // Hide dormant handles to avoid occupying toolbar space.
-struct Category {void *registry[8],*descriptorTable[28];void **object;char identifier[97],label[513],icon[4096],activeIcon[4096];bool present,visible,matchIconColors;uint64_t renderedGeneration,iconGeneration;};
+struct Category {void *registry[8],*descriptorTable[28];void **object;char identifier[97],label[513],icon[4096],activeIcon[4096];bool present,visible,matchIconColors;int order;uint64_t renderedGeneration,iconGeneration;};
 struct ButtonIcon {const Category *category;uint64_t generation;bool active;void *copies[3];};
 static std::unordered_map<void *,ButtonIcon> buttonIcons;
 static Category categories[33];
@@ -129,7 +132,9 @@ static void barLayout(void *bar){
  void **buttons=*(void***)((char*)bar+0x220);int count=*(int*)((char*)bar+0x22c);void **entries=*(void***)(slide+0x10161f218ULL);int entryCount=*(int*)(slide+0x10161f224ULL);if(count!=entryCount||count<1||count>64)return;
  int active=0;bool hasExtend=false;for(int i=0;i<count;i++){auto c=fromSelf(entries[i]);if(!c||(c->present&&c->visible)){active++;if(c)hasExtend=true;}}
  int width=*(int*)((char*)bar+0x40),height=*(int*)((char*)bar+0x44);int row=MIN(48,MAX(12,(height-(hasExtend?40:28))/MAX(1,active))),y=8;bool grouped=false;
- for(int i=0;i<count;i++){void *button=buttons[i];auto c=fromSelf(entries[i]);bool visible=!c||(c->present&&c->visible);((void(*)(void*,bool))(*(void***)button)[0x60/8])(button,visible);if(!visible){((void(*)(void*,int,int,int,int))(slide+0x1007ff7dcULL))(button,0,0,0,0);continue;}
+ std::vector<int> indices;for(int i=0;i<count;i++)indices.push_back(i);
+ std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){auto x=fromSelf(entries[a]),y=fromSelf(entries[b]);if(!x||!y)return !x&&y;return x->order<y->order;});
+ for(int i:indices){void *button=buttons[i];auto c=fromSelf(entries[i]);bool visible=!c||(c->present&&c->visible);((void(*)(void*,bool))(*(void***)button)[0x60/8])(button,visible);if(!visible){((void(*)(void*,int,int,int,int))(slide+0x1007ff7dcULL))(button,0,0,0,0);continue;}
  if(!c){const char *label=*(const char**)((char*)button+0x298);if(label&&!strcmp(label,"LICENSE"))y+=12;}
  else{if(!grouped){y+=12;grouped=true;}uintptr_t *label=(uintptr_t*)((char*)button+0x298);if(strcmp((const char*)*label,c->label)){((void(*)(void*))(slide+0x100699298ULL))(label);*label=((uintptr_t(*)(const char*))(slide+0x100662a08ULL))(c->label);}
  void *container=*(void**)((char*)bar+0xf8);void *model=((void*(*)(void*,void*))(slide+0x101024958ULL))(container,&c->object);
@@ -170,10 +175,10 @@ static void barPaint(void *bar,void *graphics){
  void **entries=*(void***)(slide+0x10161f218ULL);
  int count=*(int*)((char*)bar+0x22c),entryCount=*(int*)(slide+0x10161f224ULL);
  if(count!=entryCount||count<1||count>64)return;
- for(int i=0;i<count;i++){
+ int top=INT_MAX;for(int i=0;i<count;i++){
   auto c=fromSelf(entries[i]);if(!c||!c->present||!c->visible)continue;
-  drawGroupLine(bar,graphics,*(int*)((char*)buttons[i]+0x3c)-6);break;
- }
+  top=MIN(top,*(int*)((char*)buttons[i]+0x3c));
+ }if(top!=INT_MAX)drawGroupLine(bar,graphics,top-6);
 }
 static void forgetBarIcons(void *bar){
  void **buttons=*(void***)((char*)bar+0x220);int count=*(int*)((char*)bar+0x22c);
@@ -185,7 +190,7 @@ static void closeCategory(Category *category){for(NSValue *key in bars.allObject
 static void syncCategories(){NSDictionary *snapshot=loader_plugin_ui_call(@"ui.snapshot",@{})[@"result"];if(!snapshot||[snapshot[@"generation"] isEqual:lastGeneration])return;lastGeneration=snapshot[@"generation"];categories[0].visible=[snapshot[@"extendEntryVisible"] boolValue];if(!categories[0].visible)closeCategory(categories);
  NSMutableSet *identifiers=[NSMutableSet set];for(NSDictionary *item in snapshot[@"plugins"])[identifiers addObject:item[@"id"]];
  for(unsigned i=1;i<33;i++)categories[i].present=false;
- for(NSDictionary *plugin in snapshot[@"plugins"]){Category *category=nullptr;NSString *identifier=plugin[@"id"];for(unsigned i=1;i<33;i++)if(!strcmp(categories[i].identifier,identifier.UTF8String)){category=&categories[i];break;}
+ categories[0].order=0;int order=1;for(NSDictionary *plugin in snapshot[@"plugins"]){Category *category=nullptr;NSString *identifier=plugin[@"id"];for(unsigned i=1;i<33;i++)if(!strcmp(categories[i].identifier,identifier.UTF8String)){category=&categories[i];break;}
  if(!category){for(unsigned i=1;i<33;i++)if(!categories[i].identifier[0]){category=&categories[i];break;}}
  if(!category){for(unsigned i=1;i<33;i++)if(![identifiers containsObject:@(categories[i].identifier)]){category=&categories[i];closeCategory(category);for(NSValue *key in panes.allObjects)if(paneIndex(key.pointerValue)==(int)i)remove(key.pointerValue);break;}}
  if(!category)continue;
@@ -197,7 +202,7 @@ static void syncCategories(){NSDictionary *snapshot=loader_plugin_ui_call(@"ui.s
  strlcpy(category->identifier,identifier.UTF8String,sizeof category->identifier);
  strlcpy(category->label,[plugin[@"name"] UTF8String],sizeof category->label);
  strlcpy(category->icon,newIcon,sizeof category->icon);strlcpy(category->activeIcon,newActiveIcon,sizeof category->activeIcon);
- category->matchIconColors=matching;category->present=true;category->visible=[plugin[@"visible"] boolValue];
+ category->order=order++;category->matchIconColors=matching;category->present=true;category->visible=[plugin[@"visible"] boolValue];
  }
  for(unsigned i=1;i<33;i++)if(!categories[i].present||!categories[i].visible)closeCategory(&categories[i]);
  for(NSValue *key in bars.allObjects)barLayout(key.pointerValue);

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "loaderAPI": 1,
+  "id": "sv2.mcp",
+  "name": "MCP",
+  "version": "0.3.3",
+  "nativeLibraries": {
+    "macos-arm64": "native/macos-universal/plugin.dylib",
+    "macos-x86_64": "native/macos-universal/plugin.dylib",
+    "windows-x86_64": "native/windows-x86_64/plugin.dll"
+  }
+}

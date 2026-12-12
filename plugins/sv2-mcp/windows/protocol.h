@@ -6,7 +6,7 @@
 #include "../../../sdk/include/loader_api.h"
 
 namespace windows_mcp {
-inline constexpr char plugin_version[] = "0.3.2";
+inline constexpr char plugin_version[] = "0.3.3";
 using json = nlohmann::json;
 inline std::mutex settings_mutex;
 inline json settings=json::object();

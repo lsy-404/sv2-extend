@@ -13,7 +13,27 @@ permissions:
   contents: read
 
 jobs:
+  macos-mcp:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build the universal macOS MCP plugin
+        run: |
+          mkdir -p test/.outputs
+          xcrun clang -arch arm64 -arch x86_64 -dynamiclib -fobjc-arc -Wall -Wextra -Werror \
+            plugins/sv2-mcp/mcp_plugin.m -framework Foundation -o test/.outputs/plugin.dylib
+          codesign --force --sign - test/.outputs/plugin.dylib
+          codesign --verify --strict test/.outputs/plugin.dylib
+          for arch in arm64 x86_64; do xcrun lipo test/.outputs/plugin.dylib -verify_arch "$arch"; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mcp-macos-universal
+          path: test/.outputs/plugin.dylib
+          if-no-files-found: error
+          retention-days: 1
+
   package:
+    needs: macos-mcp
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -28,7 +48,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cases = @(
             'windows_script_runtime', 'windows_script_settings', 'windows_javascript_gate',
-            'windows_mcp_protocol', 'windows_export_wave', 'windows_native_panel_contract',
+            'windows_mcp_protocol', 'windows_export_wave', 'windows_native_panel_contract', 'windows_native_category',
             'windows_ui_call_contract'
           )
           foreach ($case in $cases) {
@@ -50,6 +70,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test/windows_mcp_e2e.py $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: mcp-macos-universal
+          path: ${{ runner.temp }}/extend-build/plugins/sv2.mcp/native/macos-universal
 
       - name: Package the portable Loader and public plugins
         shell: pwsh
@@ -73,6 +98,7 @@ jobs:
           }
           Copy-Item LICENSE "$app/LICENSE.txt"
           Compress-Archive -LiteralPath $app -DestinationPath "$output/Extend-Loader-$env:RELEASE_VERSION-Windows-x64.zip"
+          Copy-Item plugins/sv2-mcp/plugin.json "$build/plugins/sv2.mcp/plugin.json" -Force
           python sdk/package_sve.py --out $output --notice "$app/LICENSE.txt" --notice "$app/THIRD-PARTY-NOTICES.txt" "$build/plugins/sv2.mcp"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($plugin in 'lua-extend', 'javascript-extend') {

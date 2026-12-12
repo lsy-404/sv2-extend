@@ -29,6 +29,7 @@ struct Category {
  bool match_icon_colors = true;
  bool present = false;
  bool visible = false;
+ unsigned order = capacity;
  uint64_t icon_generation = 0;
 };
 static std::array<Category, capacity> categories;
@@ -302,13 +303,18 @@ static void draw_extension_separator(void *bar,void *graphics,int width,int y) {
  ++separator_draw_count;std::memcpy(separator_last_rect,&mapped,sizeof mapped);separator_last_colour=colour;
 #endif
 }
+static std::vector<int> display_order(void **entries,int count) {
+ std::vector<int> order,custom;for(int i=0;i<count;++i){order.push_back(i);if(registry_category(entries[i]))custom.push_back(i);}
+ std::stable_sort(custom.begin(),custom.end(),[&](int a,int b){return registry_category(entries[a])->order<registry_category(entries[b])->order;});
+ size_t next=0;for(auto &index:order)if(registry_category(entries[index]))index=custom[next++];return order;
+}
 static void bar_paint(void *bar,void *graphics) {
  reinterpret_cast<void(*)(void*,void*)>(image+0xbd0560)(bar,graphics);
  if(!prepared||!bars.count(bar)||!readable(bar,0x250)||!readable(graphics,0x10))return;
  auto bytes=static_cast<unsigned char*>(bar);void **buttons=nullptr,**entries=nullptr;int count=0,entry_count=0,width=0;
  std::memcpy(&buttons,bytes+0x240,sizeof buttons);std::memcpy(&count,bytes+0x24c,4);std::memcpy(&entries,image+0x180aae0,sizeof entries);std::memcpy(&entry_count,image+0x180aaec,4);std::memcpy(&width,bytes+0x40,4);
  if(count!=entry_count||count<1||count>128||!readable(buttons,count*sizeof(void*))||!readable(entries,count*sizeof(void*)))return;
- BarItem items[128]{};for(int i=0;i<count;++i){if(!readable(buttons[i],0xe9))return;auto category=registry_category(entries[i]);items[i].custom=category!=nullptr;items[i].visible=!category||(category->present&&category->visible);std::memcpy(&items[i].y,static_cast<unsigned char*>(buttons[i])+0x3c,4);}
+ auto order=display_order(entries,count);BarItem items[128]{};for(int i=0;i<count;++i){int index=order[i];if(!readable(buttons[index],0xe9))return;auto category=registry_category(entries[index]);items[i].custom=category!=nullptr;items[i].visible=!category||(category->present&&category->visible);std::memcpy(&items[i].y,static_cast<unsigned char*>(buttons[index])+0x3c,4);}
  int index=extension_boundary(items,count);if(index>=0)draw_extension_separator(bar,graphics,width,items[index].y);
 }
 static void layout_bar(void *bar) {
@@ -323,9 +329,9 @@ static void layout_bar(void *bar) {
  std::memcpy(&width, bytes + 0x40, 4); std::memcpy(&height, bytes + 0x44, 4);
  if (count != entry_count || count < 1 || count > 128 || width <= 0 || height <= 0 || !readable(buttons, count * sizeof(void *)) || !readable(entries, count * sizeof(void *))) return;
  bars.insert(bar);
- BarItem items[128]{};int active = 0;
+ auto order=display_order(entries,count);BarItem items[128]{};int active = 0;
  for (int i = 0; i < count; ++i) {
-  auto category = registry_category(entries[i]);
+  auto category = registry_category(entries[order[i]]);
   items[i].custom=category!=nullptr;items[i].visible=!category||(category->present&&category->visible);if(items[i].visible)++active;
  }
  int boundary=extension_boundary(items,count);
@@ -335,7 +341,8 @@ static void layout_bar(void *bar) {
  auto set_visible = reinterpret_cast<SetVisible>(image + 0xc4e5b0);
  auto set_bounds = reinterpret_cast<SetBounds>(image + 0xc4f6f0);
  void *separator = reinterpret_cast<void *(*)(void *)>(image + 0xbcf460)(bar);
- for (int i = 0; i < count; ++i) {
+ for (int position = 0; position < count; ++position) {
+  int i=order[position];
   if (!readable(buttons[i], 0x360)) return;
   auto category = registry_category(entries[i]);
   bool visible = !category || (category->present && category->visible);
@@ -353,7 +360,7 @@ static void layout_bar(void *bar) {
    }
   }
   if (buttons[i] == separator) y += 12;
-  if (i == boundary) y += 12;
+  if (position == boundary) y += 12;
   set_bounds(buttons[i], 0, y, width, row); y += row;
   if (!bars.count(bar)) return;
  }
@@ -614,7 +621,7 @@ static bool sync(const Entry *entries, size_t count, bool root_visible) {
   if (!std::strcmp(category.id, entries[i].id)) continue;
   for (void *pane : panes) if (pane_category(pane) == &category) return false;
  }
- categories[0].visible = root_visible;
+ categories[0].visible = root_visible;categories[0].order=0;
  for (unsigned j = 1; j < capacity; ++j) categories[j].present = false;
  for (size_t i = 0; i < count; ++i) {
   auto &category = categories[mapping[i]];
@@ -625,7 +632,7 @@ static bool sync(const Entry *entries, size_t count, bool root_visible) {
   std::snprintf(category.icon, sizeof category.icon, "%s", entries[i].icon ? entries[i].icon : "");
   std::snprintf(category.active_icon, sizeof category.active_icon, "%s", entries[i].active_icon ? entries[i].active_icon : "");
   category.match_icon_colors=entries[i].match_icon_colors;
-  category.present = true; category.visible = entries[i].visible;
+  category.present = true; category.visible = entries[i].visible;category.order=static_cast<unsigned>(i+1);
  }
  tick();
  if (host_window) RedrawWindow(host_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
