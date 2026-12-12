@@ -255,6 +255,7 @@ end
 local function poll()
   for _=1,8 do
     local result, failure = extend.request('editor.next', {epoch=epoch})
+    if not result and failure and failure.code=='EDITOR_EPOCH_MISMATCH' then SV:finish(); return end
     if not result then error(failure and failure.code or 'Native editor disconnected') end
     local request=result.request
     if not request then break end
@@ -264,6 +265,7 @@ local function poll()
       else response={ok=false,error={code='EDITOR_REJECTED',message=tostring(response)}} end
     end
     local completed, reason=extend.request('editor.reply',{epoch=epoch,id=request.id,response=response})
+    if not completed and reason and reason.code=='EDITOR_EPOCH_MISMATCH' then SV:finish(); return end
     if not completed and (not reason or (reason.code~='EDITOR_REQUEST_EXPIRED' and reason.code~='EDITOR_PROVIDER_OFFLINE')) then error(reason and reason.code or 'Native editor reply failed') end
   end
   SV:setTimeout(15,poll)

@@ -1,8 +1,10 @@
 from pathlib import Path
 import subprocess,json,plistlib,uuid,os,shutil,time,urllib.request,socket,urllib.error
-source=Path(__file__).resolve().parent;base=source.parents[3];work=base/'work/runtime-settings';work.mkdir(exist_ok=True)
+source=Path(__file__).resolve().parent
+work=source.parents[1]/'test/.outputs/runtime-settings'
+work.mkdir(parents=True,exist_ok=True)
 subprocess.run(['xcrun','clang','-dynamiclib','-fobjc-arc','-Wall','-Wextra','-Werror',str(source/'runtime_settings_fixture.m'),'-framework','Foundation','-o',str(work/'fixture.dylib')],check=True)
-run=Path.home()/'Library/Application Support/Dreamtonics/Open SV2 Loader/experiments/runtime-settings'/uuid.uuid4().hex;run.mkdir(parents=True,mode=0o700);root=run/'profile';probe=work/('Extend Settings '+run.name+'.app');subprocess.run(['ditto',str(Path.home()/'Applications/Extend Loader.app'),str(probe)],check=True)
+run=work/uuid.uuid4().hex;run.mkdir(parents=True,mode=0o700);root=run/'profile';probe=work/('Extend Settings '+run.name+'.app');subprocess.run(['ditto',str(Path.home()/'Applications/Extend Loader.app'),str(probe)],check=True)
 installed_mode=os.environ.get('LOADER_SETTINGS_USE_INSTALLED')=='1'
 if not installed_mode:
  for name in ['loader-probe.dylib','sv2-mcp.dylib']:shutil.copy2(source/name,probe/'Contents/Resources/Native'/name)
@@ -11,9 +13,10 @@ if not installed_mode:
 shutil.copy2(work/'fixture.dylib',probe/'Contents/Resources/Native/network-plugin.dylib')
 domain='io.opensv2.settings-probe.p'+run.name;infoPath=probe/'Contents/Info.plist';info=plistlib.loads(infoPath.read_bytes());info['CFBundleIdentifier']=domain;infoPath.write_bytes(plistlib.dumps(info));subprocess.run(['codesign','--force','--sign','-',str(probe)],capture_output=True,check=True)
 empty=run/'empty';empty.mkdir();subprocess.run(['defaults','write',domain,'loaderDataDirectory',str(empty)],check=True);exe=probe/'Contents/MacOS/ExtendLoader'
-r=subprocess.run([str(exe),'--data-dir',str(root),'--isolate-host-data','--prepare-only'],capture_output=True,text=True);assert r.returncode==0,r.stderr;managed=Path(r.stdout.strip());env=dict(os.environ,OPEN_SV2_UI_DIAGNOSTICS="1",OPEN_SV2_NETWORK_DIAGNOSTICS="1")
+launch=[str(exe),'--data-dir',str(root),'--isolate-host-data']
+r=subprocess.run(launch+['--prepare-only'],capture_output=True,text=True);assert r.returncode==0,r.stderr;managed=Path(r.stdout.strip());env=dict(os.environ,OPEN_SV2_UI_DIAGNOSTICS="1",OPEN_SV2_NETWORK_DIAGNOSTICS="1")
 env.pop('OPEN_SV2_LOADER_DATA_DIR',None)
-with (run/'stdout.log').open('wb') as out,(run/'stderr.log').open('wb') as err:p=subprocess.Popen([str(exe)],env=env,stdout=out,stderr=err,start_new_session=True)
+with (run/'stdout.log').open('wb') as out,(run/'stderr.log').open('wb') as err:p=subprocess.Popen(launch,env=env,stdout=out,stderr=err,start_new_session=True)
 h={'pid':p.pid,'root':str(root),'managedApplication':str(managed),'probeApplication':str(probe),'runDirectory':str(run)};(work/'live-host.json').write_text(json.dumps(h,indent=2));print(json.dumps(h),flush=True)
 control=root/f'endpoints/settings-probe-{p.pid}.json';mcp=root/f'endpoints/sv2-mcp-{p.pid}.json';deadline=time.monotonic()+35
 while p.poll() is None and not (control.exists() and mcp.exists()) and time.monotonic()<deadline:time.sleep(.1)

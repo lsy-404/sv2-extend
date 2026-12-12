@@ -1,16 +1,21 @@
-# Extend 0.13.2
+# Extend 0.13.3
 
 Install Synthesizer V Studio 2 Pro before opening the Loader. The same Loader runs public and separately distributed plugins.
+
+## Fixes
+
+- When the editor reconnects after a long dialog or a script rescan, the previous Lua instance exits quietly. The active instance continues handling requests.
+- MCP 0.3.2 for Windows assigns its connection file to the current user. The stdio client keeps its ownership and access checks. The MCP panel and initialization response now show the package version.
 
 ## Downloads
 
 | File | Use |
 | --- | --- |
-| `Extend-Loader-0.13.2-macOS.zip` | Extract and open `Extend Loader.app`. Hold Option on launch to select an installation in a different location. |
-| `Extend-Loader-0.13.2-Windows-x64.zip` | Extract the entire folder and open `ExtendLauncher.exe`. Host network control requires administrator approval. |
+| `Extend-Loader-0.13.3-macOS.zip` | Extract and open `Extend Loader.app`. Hold Option on launch to select an installation in a different location. |
+| `Extend-Loader-0.13.3-Windows-x64.zip` | Extract the entire folder and open `ExtendLauncher.exe`. Host network control requires administrator approval. |
 | `Extend-Lua-1.2.0.sve` | Lua Extend, for the host Lua API |
 | `Extend-JS-1.2.0.sve` | JS Extend, for the host JavaScript API |
-| `Extend-MCP-0.3.1.sve` | MCP for Windows x64. The macOS Loader includes MCP. |
+| `Extend-MCP-0.3.2.sve` | MCP for Windows x64. The macOS Loader includes MCP. |
 
 ## Script modules
 
