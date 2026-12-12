@@ -26,14 +26,30 @@ jobs:
           if ($target -ne 'x86_64-w64-mingw32') { throw "Unexpected MinGW target: $target" }
           python loader/windows/build.py --prefix "" --out "$env:RUNNER_TEMP\extend-build"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($case in 'windows_script_runtime', 'windows_script_settings', 'windows_export_wave') {
+          $cases = @(
+            'windows_script_runtime', 'windows_script_settings', 'windows_javascript_gate',
+            'windows_mcp_protocol', 'windows_export_wave', 'windows_native_panel_contract',
+            'windows_ui_call_contract'
+          )
+          foreach ($case in $cases) {
+            Write-Host "Running $case"
             $program = Join-Path $env:RUNNER_TEMP "$case.exe"
-            g++ -std=c++17 -D_WIN32_WINNT=0x0602 -O2 -static "test/$case.cpp" -o $program
+            g++ -std=c++17 -D_WIN32_WINNT=0x0602 -O2 -static "test/$case.cpp" -o $program -lcomctl32 -lgdi32 -luser32 -lshell32 -lole32 -luuid -lshlwapi -lcomdlg32
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & $program
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           ./loader/windows/smoke.ps1 -BuildDirectory "$env:RUNNER_TEMP\extend-build"
+
+      - name: Verify the resident MCP endpoint with the stdio client
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\mingw64\bin;$env:PATH"
+          $build = Join-Path $env:RUNNER_TEMP 'extend-build'
+          python plugins/sv2-mcp/windows/build.py --compiler g++ --tests --out $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python test/windows_mcp_e2e.py $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package the portable Loader and public plugins
         shell: pwsh
