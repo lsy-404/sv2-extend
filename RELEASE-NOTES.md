@@ -4,7 +4,7 @@ Install Synthesizer V Studio 2 Pro before opening the Loader. The same Loader ru
 
 ## Fixes
 
-- When the editor reconnects after a long dialog or a script rescan, the previous Lua instance exits quietly. The active instance continues handling requests.
+- When the editor reconnects after a long dialog or a script rescan, the previous Lua instance stops polling quietly. A rejected reply to a request it already handled still reports the error.
 - MCP 0.3.2 for Windows assigns its connection file to the current user. The stdio client keeps its ownership and access checks. The MCP panel and initialization response now show the package version.
 
 ## Downloads
