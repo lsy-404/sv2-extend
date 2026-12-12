@@ -419,13 +419,23 @@ enum LaunchChoice: Int {
             try await select(managed)
             LoginWindow(host).waitForExit()
         } catch {
-            if current == managed { try await restore(original) }
+            try await restoreIfNeeded(original, managed: managed, identifier: identifier)
             throw error
         }
-        if current == managed { try await restore(original) }
+        try await restoreIfNeeded(original, managed: managed, identifier: identifier)
     }
 
-    private static func restore(_ original: URL) async throws {
+    private static func restoreIfNeeded(_ original: URL, managed: URL, identifier: String) async throws {
+        guard let active = current else {
+            throw LoaderError(message: "无法确定当前的登录接收程序。请按住 Option 打开 Loader，选择「恢复原版」。")
+        }
+        // Launch Services may resolve the same profile to an earlier build after the host exits.
+        if active != managed {
+            let runtimes = managed.deletingLastPathComponent().deletingLastPathComponent()
+            guard active.deletingLastPathComponent().deletingLastPathComponent() == runtimes,
+                  NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier).contains(where: { canonical($0.path) == active })
+            else { return }
+        }
         do { try await select(original) }
         catch { throw LoaderError(message: "未能恢复原版接收登录。请按住 Option 打开 Extend Loader，选择「恢复原版」并确认 macOS 提示。\n\(error.localizedDescription)") }
     }
