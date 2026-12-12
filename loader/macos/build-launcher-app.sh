@@ -23,8 +23,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ExtendLoader</string>
 <key>CFBundleName</key><string>Extend Loader</string>
 <key>CFBundleDisplayName</key><string>Extend Loader</string>
-<key>CFBundleShortVersionString</key><string>0.13.3</string>
-<key>CFBundleVersion</key><string>36</string>
+<key>CFBundleShortVersionString</key><string>0.13.4</string>
+<key>CFBundleVersion</key><string>37</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>13.0</string>

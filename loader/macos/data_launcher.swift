@@ -256,6 +256,18 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     let destination = runtimes.appendingPathComponent(String(fingerprint.prefix(24)))
     let receiptFile = destination.appendingPathComponent("receipt.json")
     if fm.fileExists(atPath: receiptFile.path), let receipt = try? JSONDecoder().decode(RuntimeReceipt.self, from: Data(contentsOf: receiptFile)), receipt.fingerprint == fingerprint {
+        let app = destination.appendingPathComponent(source.lastPathComponent)
+        guard receipt.appDirectory == app.path, canonical(app.path).path == app.path else {
+            throw LoaderError(message: "受管应用的缓存位置与当前配置不一致。")
+        }
+        let parked = destination.appendingPathComponent("inactive-contents")
+        if fm.fileExists(atPath: parked.path) {
+            guard canonical(parked.path).path == parked.path, receipt.hostBundleIdentifier == hostIdentifier else {
+                throw LoaderError(message: "停用的缓存不属于当前配置。")
+            }
+            try fm.createDirectory(at: app, withIntermediateDirectories: true)
+            try fm.moveItem(at: parked, to: app.appendingPathComponent("Contents"))
+        }
         _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", receipt.appDirectory])
         let cachedInfo = try PropertyListSerialization.propertyList(from: Data(contentsOf: URL(fileURLWithPath: receipt.appDirectory).appendingPathComponent("Contents/Info.plist")), format: nil) as? [String: Any]
         guard cachedInfo?["CFBundleIdentifier"] as? String == hostIdentifier,
@@ -303,7 +315,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     try fm.moveItem(at: staging, to: destination)
     return receipt
 }
-enum LaunchChoice: Int {
+enum LaunchChoice {
     case normal, singleLogin, restoreOriginal
 }
 
@@ -369,11 +381,41 @@ enum LaunchChoice: Int {
             alert.addButton(withTitle: "恢复原版")
         } else {
             alert.messageText = "仅在此配置中登录？"
-            alert.informativeText = "macOS 会临时将此用户的所有 SV2 登录交给这个窗口。期间请勿在原版或其他配置登录。\n\n看到菜单栏「SV 登录」后再登录。退出此 SV2，或从该菜单提前结束，系统会请求恢复原版。\n\n当前配置\n\(settings.dataDirectory)"
+            alert.informativeText = "macOS 会临时将此用户的所有 SV2 登录交给这个窗口。期间请勿在原版或其他配置登录。Loader 将暂存同一配置的旧应用缓存，保留其内容。\n\n看到菜单栏「SV 登录」后再登录。退出此 SV2，或从该菜单提前结束，系统会请求恢复原版。\n\n当前配置\n\(settings.dataDirectory)"
             alert.addButton(withTitle: "开始单次登录")
         }
         alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private static func parkOtherCopies(of managed: URL, identifier: String) throws {
+        let workspace = NSWorkspace.shared
+        let runtimes = managed.deletingLastPathComponent().deletingLastPathComponent()
+        let root = runtimes.deletingLastPathComponent()
+        let running = workspace.runningApplications.compactMap(\.executableURL)
+        for candidate in workspace.urlsForApplications(withBundleIdentifier: identifier) {
+            let app = canonical(candidate.path)
+            let directory = app.deletingLastPathComponent()
+            guard app.path != managed.path, app.path == candidate.standardizedFileURL.path,
+                  app.pathExtension == "app", directory.deletingLastPathComponent().path == runtimes.path,
+                  let data = try? Data(contentsOf: directory.appendingPathComponent("receipt.json")),
+                  let receipt = try? JSONDecoder().decode(RuntimeReceipt.self, from: data),
+                  receipt.hostBundleIdentifier == identifier, receipt.appDirectory == app.path,
+                  directory.lastPathComponent == String(receipt.fingerprint.prefix(24)),
+                  let bundle = Bundle(url: app), bundle.bundleIdentifier == identifier,
+                  bundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String == "loader-launcher",
+                  bundle.object(forInfoDictionaryKey: "OpenSV2LoaderDataDirectory") as? String == root.path,
+                  !running.contains(where: { child($0, of: app) }) else { continue }
+            let contents = app.appendingPathComponent("Contents")
+            guard canonical(contents.path).path == contents.path, try fm.contentsOfDirectory(atPath: app.path) == ["Contents"] else { continue }
+            // Launch Services tracks the bundle even when its enclosing folder is renamed.
+            let parked = directory.appendingPathComponent("inactive-contents")
+            try fm.moveItem(at: contents, to: parked)
+            if rmdir(app.path) != 0 {
+                try fm.moveItem(at: parked, to: contents)
+                throw LoaderError(message: "旧缓存仍在使用。请退出同一配置的旧版 SV2 后重试。")
+            }
+        }
     }
 
     private static func select(_ application: URL) async throws {
@@ -415,6 +457,11 @@ enum LaunchChoice: Int {
         guard let actual = host.bundleURL, canonical(actual.path) == managed, !host.isTerminated else {
             throw LoaderError(message: "当前配置已在其他版本中打开，或宿主已退出。请退出旧窗口后重试。")
         }
+        try parkOtherCopies(of: managed, identifier: identifier)
+        guard let preferred = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
+              canonical(preferred.path) == managed, !host.isTerminated else {
+            throw LoaderError(message: "macOS 仍指向其他 SV2 副本，已保留原版接收登录。请检查同一配置的其他运行副本。")
+        }
         guard current == original else { throw LoaderError(message: "登录接收程序已更改，已保留新选择。") }
         do {
             try await select(managed)
@@ -446,7 +493,14 @@ enum LaunchChoice: Int {
     let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)
     let alert = NSAlert(); alert.messageText = "Extend Loader 设置"
     alert.informativeText = "数据目录可位于原版数据旁边，或使用独立位置。原版应用和数据保持不动。"
-    alert.addButton(withTitle: interactiveLaunch ? "继续" : "保存"); alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+    if interactiveLaunch {
+        alert.addButton(withTitle: "保存并启动")
+        alert.addButton(withTitle: "单次登录…")
+        alert.addButton(withTitle: "恢复原版…")
+    } else {
+        alert.addButton(withTitle: "保存")
+    }
+    alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
     stack.addArrangedSubview(NSTextField(labelWithString: "官方应用位置"))
     let source = NSTextField(string: previous.sourceApplication); source.frame.size.width = 620; stack.addArrangedSubview(source)
@@ -459,16 +513,15 @@ enum LaunchChoice: Int {
     let online = NSButton(checkboxWithTitle: "允许扩展脚本请求在线及其他网络服务", target: nil, action: nil)
     online.state = previous.allowScriptHTTPOnline ? .on : .off; stack.addArrangedSubview(online)
     stack.addArrangedSubview(NSTextField(labelWithString: "Lua 和 JS 共用以上两项网络设置，下次启动生效。"))
-    let action = NSPopUpButton(frame: .zero, pullsDown: false)
-    action.addItems(withTitles: ["保存并启动", "单次登录（退出后恢复原版）", "恢复原版（不保存、不启动）"])
-    action.setAccessibilityLabel("本次操作")
-    let row = NSStackView(views: [NSTextField(labelWithString: "本次操作"), action])
-    row.orientation = .horizontal
-    if interactiveLaunch { stack.addArrangedSubview(row) }
-    stack.frame = NSRect(x: 0, y: 0, width: 620, height: interactiveLaunch ? 260 : 230); alert.accessoryView = stack
-    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    stack.frame = NSRect(x: 0, y: 0, width: 620, height: 230); alert.accessoryView = stack
+    let choice: LaunchChoice
+    switch alert.runModal() {
+    case .alertFirstButtonReturn: choice = .normal
+    case .alertSecondButtonReturn where interactiveLaunch: choice = .singleLogin
+    case .alertThirdButtonReturn where interactiveLaunch: choice = .restoreOriginal
+    default: return nil
+    }
     let root = canonical(directory.stringValue)
-    guard let choice = LaunchChoice(rawValue: action.indexOfSelectedItem) else { return nil }
     let edited = LoaderSettings(sourceApplication: canonical(source.stringValue).path, dataMode: root == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: root.path, scriptHTTPLocal: local.state == .on, scriptHTTPOnline: online.state == .on, hostDataNamespace: isolation.state == .on)
     return (edited, choice)
 }

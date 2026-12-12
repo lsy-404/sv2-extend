@@ -9,7 +9,7 @@ def prepare(root):
  p=subprocess.run([str(exe),'--experimental-storage-identity','--data-dir',str(root),'--prepare-only'],capture_output=True,text=True);assert p.returncode==0,p.stderr;return Path(p.stdout.strip())
 a=run/'profileA';b=run/'profileB';appA=prepare(a);appB=prepare(b);metadataA=plistlib.loads((appA/'Contents/Info.plist').read_bytes());metadataB=plistlib.loads((appB/'Contents/Info.plist').read_bytes());idA=metadataA['CFBundleIdentifier'];idB=metadataB['CFBundleIdentifier'];checks={'differentRootsHaveDifferentIdentifiers':idA!=idB,'identifiersAreManagedNamespaces':idA.startswith('io.opensv2.extended-host.p') and idB.startswith('io.opensv2.extended-host.p')}
 for root,label in [(a,'A'),(b,'B')]:
- (root/'plugins').mkdir();(root/'plugins/sentinel').write_text(label)
+ (root/'plugins').mkdir(exist_ok=True);(root/'plugins/sentinel').write_text(label)
 settingsBefore=(a/'settings.json').read_bytes();alias=run/'aliasA';alias.symlink_to(a,target_is_directory=True);again=prepare(alias);checks['aliasReusesSameRuntime']=again==appA;checks['reactivatingExistingRootPreservesSettings']=(a/'settings.json').read_bytes()==settingsBefore;checks['profilesAreNotMerged']=(a/'plugins/sentinel').read_text()=='A' and (b/'plugins/sentinel').read_text()=='B';checks['selectionUsesCanonicalRoot']=preference(domain)==str(a)
 receipt=json.loads((appA.parent/'receipt.json').read_text());checks['receiptBindsHostIdentifier']=receipt['hostBundleIdentifier']==idA
 for label,target in [('host',appA/'Contents/MacOS/synthv-studio-original'),('launcher',appA)]:
