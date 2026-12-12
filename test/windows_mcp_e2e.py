@@ -28,7 +28,12 @@ def invoke(request=None):
 def set_value(item): endpoint.write_text(json.dumps(item),encoding='utf-8')
 request={'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18'}}
 requests=[request,{'jsonrpc':'2.0','method':'notifications/initialized'},{'jsonrpc':'2.0','id':2,'method':'tools/list'},{'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'read','arguments':{}}}]
-result=invoke(requests);responses=[json.loads(line) for line in result.stdout.splitlines()];assert result.returncode==0 and [item['id'] for item in responses]==[1,2,3] and responses[2]['result']['structuredContent']['result']['value']==42
+result = invoke(requests)
+assert result.returncode == 0, (result.returncode, result.stderr, len(result.stdout.splitlines()))
+responses = [json.loads(line) for line in result.stdout.splitlines()]
+assert [item['id'] for item in responses] == [1, 2, 3], [item.get('id') for item in responses]
+assert responses[2]['result']['structuredContent']['result']['value'] == 42, responses[2].get('error')
+print('MCP initialize, tool discovery and editor call passed')
 malformed=dict(value);malformed['schema']=[];set_value(malformed);result=invoke();assert result.returncode!=0 and 'Invalid or stale' in result.stderr
 stale=dict(value);stale['hostStartTime']+=1;set_value(stale);result=invoke();assert result.returncode!=0 and 'Invalid or stale' in result.stderr
 kernel=ctypes.WinDLL('kernel32',use_last_error=True)
