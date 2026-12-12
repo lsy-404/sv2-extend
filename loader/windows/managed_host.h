@@ -31,7 +31,19 @@ static void editor_resources(const fs::path &native,const fs::path &data){
  auto resources=native/L"EditorLua";inspect(resources);auto scripts=data/L"Roaming"/L"Dreamtonics"/L"Synthesizer V Studio 2"/L"scripts";fs::create_directories(scripts);auto local=data/L"Local"/L"SV2Extend";fs::create_directories(local);auto target=local/L"EditorLua";auto owner=target/L"owner.txt";
  auto previous=scripts/L".sv2-extend-lua";if(fs::exists(previous)){inspect(previous);require(modules_owned(previous),"Existing script module directory is not Loader-owned");fs::rename(previous,local/(L"EditorLua.previous."+identifier()));}
  if(fs::exists(target)){require(modules_owned(target),"Existing script module directory is not Loader-owned");}else{fs::create_directory(target);std::ofstream file(owner,std::ios::binary);file<<"sv2-extend\n";require(bool(file),"Cannot mark editor resource directory");}
- auto entry=scripts/L"opensv2-loader-runtime.lua";auto next=contents(resources/L"windows_runtime.lua");if(fs::exists(entry))require(contents(entry).find("name='SV2 Extend Runtime'")!=std::string::npos,"Existing script entry is not Loader-owned");
+ for(const auto &item:fs::directory_iterator(scripts)){
+  const auto &path=item.path();
+  if(path.extension()!=L".lua"||path.filename().native().rfind(L"opensv2-",0)!=0||
+     !safe(path)||!item.is_regular_file()||item.file_size()>4096)continue;
+  auto module=path.stem().u8string().substr(8);
+  auto text=contents(path);
+  if(text.rfind("function getClientInfo()",0)!=0||
+     text.find("author='SV2 Extend',category='SV2 Extend',versionNumber=1,minEditorVersion=0x020300")==std::string::npos||
+     text.find("/Local/SV2Extend/EditorLua/?.lua;")==std::string::npos||
+     text.find("require('"+module+"').run()")==std::string::npos)continue;
+  fs::rename(path,local/(path.filename().native()+L".previous."+identifier()));
+ }
+ auto entry=scripts/L"opensv2-loader-runtime.lua";if(fs::exists(entry))require(contents(entry).find("name='SV2 Extend Runtime'")!=std::string::npos,"Existing script entry is not Loader-owned");
  for(const auto *name:{L"sv2_extend.lua",L"sv2_extend_json.lua",L"editor_provider.lua"})require(CopyFileW((resources/name).c_str(),(target/name).c_str(),FALSE)!=FALSE,"Cannot install editor module");
  require(CopyFileW((resources/L"windows_runtime.lua").c_str(),entry.c_str(),FALSE)!=FALSE,"Cannot install editor runtime entry");
 }
