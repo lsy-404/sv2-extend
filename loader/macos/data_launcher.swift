@@ -12,6 +12,13 @@ struct LoaderSettings: Codable, Equatable {
     var scriptHTTPOnline: Bool?
     var hostDataNamespace: Bool?
     var isolateHostData: Bool { hostDataNamespace ?? false }
+    static var supportsHostIsolation: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        return false
+        #endif
+    }
     var allowScriptHTTPLocal: Bool { scriptHTTPLocal ?? true }
     var allowScriptHTTPOnline: Bool { scriptHTTPOnline ?? true }
 }
@@ -58,7 +65,7 @@ func currentSettings() throws -> LoaderSettings {
     let selected = defaults.string(forKey: "loaderDataDirectory") ?? alongsideData.path
     let path = canonical(selected).appendingPathComponent("settings.json")
     if fm.fileExists(atPath: path.path) { return try JSONDecoder().decode(LoaderSettings.self, from: Data(contentsOf: path)) }
-    return LoaderSettings(sourceApplication: "/Applications/Synthesizer V Studio 2 Pro.app", dataMode: canonical(selected) == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: selected, hostDataNamespace: true)
+    return LoaderSettings(sourceApplication: "/Applications/Synthesizer V Studio 2 Pro.app", dataMode: canonical(selected) == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: selected, hostDataNamespace: LoaderSettings.supportsHostIsolation)
 }
 func validate(_ settings: LoaderSettings) throws {
     guard ["alongside-original-data", "independent"].contains(settings.dataMode) else { throw LoaderError(message: "Unknown data directory mode.") }
@@ -87,7 +94,7 @@ func saveSettings(_ settings: LoaderSettings, previous: LoaderSettings) throws {
     }
     // Copy user-owned Loader data, keeping the previous directory intact. Runtime copies are regenerated.
     if root != old {
-        let migratable = ["plugins", "plugin-data", "plugin-pending", "plugin-backups", "plugin-transactions", "plugin-removals", "preferences", "logs", "cache", "host-home"]
+        let migratable = ["plugins", "plugin-data", "plugin-pending", "plugin-backups", "plugin-transactions", "plugin-removals", "preferences", "logs", "cache", "host-home", "host-profiles"]
         for name in migratable where fm.fileExists(atPath: old.appendingPathComponent(name).path) {
             guard !fm.fileExists(atPath: root.appendingPathComponent(name).path) else { throw LoaderError(message: "Migration destination already contains \(name); nothing was overwritten.") }
         }
@@ -178,24 +185,58 @@ func validateHostDataTree(_ directory: URL) throws {
         }
     }
 }
-func prepareHostData(_ root: URL) throws -> URL {
-    let homeDirectory = root.appendingPathComponent("host-home")
+func checkedPrivateDirectory(_ directory: URL, create: Bool) throws {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+        guard errno == ENOENT && create else { throw LoaderError(message: "无法读取工作区目录。") }
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        guard lstat(directory.path, &info) == 0 else { throw LoaderError(message: "无法创建工作区目录。") }
+    }
+    guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(), (info.st_mode & 0o022) == 0, canonical(directory.path).path == directory.path else { throw LoaderError(message: "工作区目录不安全，已保留原数据。") }
+}
+func hostProfile(_ root: URL) throws -> String {
+    let directory = root.appendingPathComponent("preferences")
+    var info = stat()
+    if lstat(directory.path, &info) != 0 { if errno == ENOENT { return "main" }; throw LoaderError(message: "无法读取工作区配置。") }
+    try checkedPrivateDirectory(directory, create: false)
+    let file = directory.appendingPathComponent("host-profile.json")
+    let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
+    if fd < 0 { if errno == ENOENT { return "main" }; throw LoaderError(message: "无法读取工作区配置。") }
+    defer { close(fd) }
+    guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(), info.st_nlink == 1, (info.st_mode & 0o022) == 0, info.st_size <= 4096 else { throw LoaderError(message: "工作区配置不安全。") }
+    let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], Set(object.keys) == Set(["schema", "id"]), let schema = object["schema"] as? NSNumber, CFGetTypeID(schema) != CFBooleanGetTypeID(), !["f", "d"].contains(String(cString: schema.objCType)), schema == 1, let id = object["id"] as? String, id == "main" || (UUID(uuidString: id)?.uuidString == id) else { throw LoaderError(message: "工作区配置无效。") }
+    guard let raw = String(data: data, encoding: .utf8) else { throw LoaderError(message: "工作区配置无效。") }
+    let escapedID = NSRegularExpression.escapedPattern(for: id)
+    let schemaFirst = #"\A\s*\{\s*"schema"\s*:\s*1\s*,\s*"id"\s*:\s*""# + escapedID + #""\s*\}\s*\z"#
+    let idFirst = #"\A\s*\{\s*"id"\s*:\s*""# + escapedID + #""\s*,\s*"schema"\s*:\s*1\s*\}\s*\z"#
+    guard raw.range(of: schemaFirst, options: .regularExpression) != nil || raw.range(of: idFirst, options: .regularExpression) != nil else { throw LoaderError(message: "工作区配置无效。") }
+    return id
+}
+func prepareHostData(_ root: URL, profile: String) throws -> URL {
+    let parent: URL
+    if profile == "main" { parent = root } else {
+        let profiles = root.appendingPathComponent("host-profiles"); try checkedPrivateDirectory(profiles, create: true)
+        parent = profiles.appendingPathComponent(profile); try checkedPrivateDirectory(parent, create: true)
+    }
+    let homeDirectory = parent.appendingPathComponent("host-home")
     let relative = "Library/Application Support/Dreamtonics/Synthesizer V Studio 2"
     let marker = homeDirectory.appendingPathComponent(".loader-host-data.json")
     if fm.fileExists(atPath: homeDirectory.path) {
-        guard canonical(homeDirectory.path) == homeDirectory,
+        if profile != "main" { try checkedPrivateDirectory(homeDirectory, create: false) }
+        guard canonical(homeDirectory.path).path == homeDirectory.path,
               let object = try JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any],
               object["kind"] as? String == "OpenSV2.host-data.v1", object["schema"] as? Int == 1,
               fm.fileExists(atPath: homeDirectory.appendingPathComponent(relative).path) else { throw LoaderError(message: "Existing host data was not prepared by this Loader; it was preserved.") }
         try validateHostDataTree(homeDirectory)
         return homeDirectory.appendingPathComponent(relative)
     }
-    let staging = root.appendingPathComponent(".host-data-prepare-\(UUID().uuidString)")
+    let staging = parent.appendingPathComponent(".host-data-prepare-\(UUID().uuidString)")
     try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let product = staging.appendingPathComponent(relative)
     try fm.createDirectory(at: product, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // Opaque application-data migration; no authentication fields are interpreted.
-    for name in ["settings", "databases", "dicts", "scripts", "server-translations", "license"] {
+    for name in profile == "main" ? ["settings", "databases", "dicts", "scripts", "server-translations", "license"] : [] {
         let source = originalData.appendingPathComponent(name), destination = product.appendingPathComponent(name)
         if fm.fileExists(atPath: source.path) {
             try validateHostDataTree(source)
@@ -213,15 +254,16 @@ func prepareHostData(_ root: URL) throws -> URL {
             }
         }
     }
-    let receipt: [String: Any] = ["kind": "OpenSV2.host-data.v1", "schema": 1, "sourceDirectory": originalData.path, "createdAt": ISO8601DateFormatter().string(from: Date())]
+    var receipt: [String: Any] = ["kind": "OpenSV2.host-data.v1", "schema": 1, "createdAt": ISO8601DateFormatter().string(from: Date())]
+    if profile == "main" { receipt["sourceDirectory"] = originalData.path }
     try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]).write(to: staging.appendingPathComponent(".loader-host-data.json"), options: .atomic)
     try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.appendingPathComponent(".loader-host-data.json").path)
     // The final directory must be absent; interrupted staging directories survive.
     try fm.moveItem(at: staging, to: homeDirectory)
     return homeDirectory.appendingPathComponent(relative)
 }
-func storageBundleIdentifier(root: URL, sourceIdentifier: String) -> String {
-    let key = "OpenSV2.HostStorage.v1\n" + sourceIdentifier + "\n" + canonical(root.path).path
+func storageBundleIdentifier(root: URL, sourceIdentifier: String, profile: String) -> String {
+    let key = "OpenSV2.HostStorage.v1\n" + sourceIdentifier + "\n" + canonical(root.path).path + (profile == "main" ? "" : "\n" + profile)
     return "io.opensv2.extended-host.p" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
 }
 func verifyOriginal(_ source: URL) throws {
@@ -229,7 +271,7 @@ func verifyOriginal(_ source: URL) throws {
     let signature = try run("/usr/bin/codesign", ["-dv", "--verbose=4", source.path])
     guard signature.contains("TeamIdentifier=9DV6HJ52BP") else { throw LoaderError(message: "The source application is not signed by Dreamtonics.") }
 }
-func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
+func prepareRuntime(_ settings: LoaderSettings, profile: String) throws -> RuntimeReceipt {
     try validate(settings)
     let source = canonical(settings.sourceApplication); let root = canonical(settings.dataDirectory)
     try verifyOriginal(source)
@@ -240,7 +282,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     guard let sourceIdentifier = info["CFBundleIdentifier"] as? String, !sourceIdentifier.isEmpty else { throw LoaderError(message: "The source has no application identifier.") }
     let isolatedHostData = settings.isolateHostData
     let experimentalIdentity = arguments.contains("--experimental-storage-identity") || isolatedHostData
-    let hostIdentifier = experimentalIdentity ? storageBundleIdentifier(root: root, sourceIdentifier: sourceIdentifier) : "io.opensv2.extended-host"
+    let hostIdentifier = experimentalIdentity ? storageBundleIdentifier(root: root, sourceIdentifier: sourceIdentifier, profile: profile) : "io.opensv2.extended-host"
     let assets = try assetDirectory()
     var digest = SHA256()
     let fingerprintFiles = [source.appendingPathComponent("Contents/MacOS/\(executable)"), plistURL, source.appendingPathComponent("Contents/_CodeSignature/CodeResources"), assets.appendingPathComponent("loader-launcher"), assets.appendingPathComponent("loader-probe.dylib"), assets.appendingPathComponent("network-plugin.dylib"), assets.appendingPathComponent("sv2-mcp.dylib"), assets.appendingPathComponent("JavaScript/sv2_extend.js")] + luaResourceNames.map { assets.appendingPathComponent("Lua/\($0)") }
@@ -276,6 +318,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
               cachedInfo?["OpenSV2ScriptHTTPLocal"] as? Bool == settings.allowScriptHTTPLocal,
               cachedInfo?["OpenSV2ScriptHTTPOnline"] as? Bool == settings.allowScriptHTTPOnline,
               !experimentalIdentity || (receipt.hostBundleIdentifier == hostIdentifier && cachedInfo?["OpenSV2LoaderDataDirectory"] as? String == root.path && cachedInfo?["OpenSV2HostDataNamespace"] as? Bool == isolatedHostData) else { throw LoaderError(message: "The cached runtime belongs to another storage identity. It was preserved.") }
+        guard (profile == "main" ? cachedInfo?["OpenSV2HostProfile"] == nil : cachedInfo?["OpenSV2HostProfile"] as? String == profile) else { throw LoaderError(message: "受管应用工作区不匹配。") }
         return receipt
     }
     guard !fm.fileExists(atPath: destination.path) else { throw LoaderError(message: "An incomplete runtime already exists. It was preserved for inspection.") }
@@ -294,6 +337,7 @@ func prepareRuntime(_ settings: LoaderSettings) throws -> RuntimeReceipt {
     edited["CFBundleExecutable"] = "loader-launcher"
     edited["OpenSV2LoaderDataDirectory"] = root.path
     edited["OpenSV2HostDataNamespace"] = isolatedHostData
+    if profile != "main" { edited["OpenSV2HostProfile"] = profile }
     edited["OpenSV2ScriptHTTPLocal"] = settings.allowScriptHTTPLocal
     edited["OpenSV2ScriptHTTPOnline"] = settings.allowScriptHTTPOnline
     try PropertyListSerialization.data(fromPropertyList: edited, format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"), options: .atomic)
@@ -499,10 +543,10 @@ enum LaunchChoice {
     }
 }
 
-@MainActor func settingsDialog(_ previous: LoaderSettings) throws -> (LoaderSettings, LaunchChoice)? {
+@MainActor func settingsDialog(_ previous: LoaderSettings) throws -> (LoaderSettings, LaunchChoice, Bool)? {
     let app = NSApplication.shared; app.setActivationPolicy(.regular); app.finishLaunching(); app.activate(ignoringOtherApps: true)
     let alert = NSAlert(); alert.messageText = "Extend Loader 设置"
-    alert.informativeText = "数据目录可位于原版数据旁边，或使用独立位置。原版应用和数据保持不动。"
+    alert.informativeText = "可为 Loader 选择独立数据目录。未隔离宿主数据时，Extend 会把脚本入口安装到原版的脚本目录。"
     if interactiveLaunch {
         alert.addButton(withTitle: "保存并启动")
         alert.addButton(withTitle: "单次登录…")
@@ -517,13 +561,22 @@ enum LaunchChoice {
     stack.addArrangedSubview(NSTextField(labelWithString: "Loader 数据目录（默认在原版数据目录旁边）"))
     let directory = NSTextField(string: previous.dataDirectory); directory.frame.size.width = 620; stack.addArrangedSubview(directory)
     let isolation = NSButton(checkboxWithTitle: "隔离宿主应用数据（保留原版数据）", target: nil, action: nil)
-    isolation.state = previous.isolateHostData ? .on : .off; stack.addArrangedSubview(isolation)
+    isolation.state = previous.isolateHostData ? .on : .off
+    if !LoaderSettings.supportsHostIsolation {
+        isolation.title = "Intel Mac 使用原版宿主数据，无法创建独立工作区"
+        isolation.state = .off
+        isolation.isEnabled = false
+    }
+    stack.addArrangedSubview(isolation)
+    let reset = NSButton(checkboxWithTitle: "回到主工作区（保留独立工作区的数据）", target: nil, action: nil)
+    let hasSelection = (try? hostProfile(canonical(previous.dataDirectory))) != "main"
+    if hasSelection { stack.addArrangedSubview(reset) }
     let local = NSButton(checkboxWithTitle: "允许扩展脚本请求本机回环服务（localhost / 127.0.0.1 / ::1）", target: nil, action: nil)
     local.state = previous.allowScriptHTTPLocal ? .on : .off; stack.addArrangedSubview(local)
     let online = NSButton(checkboxWithTitle: "允许扩展脚本请求在线及其他网络服务", target: nil, action: nil)
     online.state = previous.allowScriptHTTPOnline ? .on : .off; stack.addArrangedSubview(online)
     stack.addArrangedSubview(NSTextField(labelWithString: "Lua 和 JS 共用以上两项网络设置，下次启动生效。"))
-    stack.frame = NSRect(x: 0, y: 0, width: 620, height: 230); alert.accessoryView = stack
+    stack.frame = NSRect(x: 0, y: 0, width: 620, height: hasSelection ? 264 : 230); alert.accessoryView = stack
     let choice: LaunchChoice
     switch alert.runModal() {
     case .alertFirstButtonReturn: choice = .normal
@@ -533,7 +586,7 @@ enum LaunchChoice {
     }
     let root = canonical(directory.stringValue)
     let edited = LoaderSettings(sourceApplication: canonical(source.stringValue).path, dataMode: root == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: root.path, scriptHTTPLocal: local.state == .on, scriptHTTPOnline: online.state == .on, hostDataNamespace: isolation.state == .on)
-    return (edited, choice)
+    return (edited, choice, reset.state == .on)
 }
 func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     for (option, local) in [("--script-http-local", true), ("--script-http-online", false)] {
@@ -551,9 +604,11 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
 @MainActor func main() async throws {
     var settings = try currentSettings(); let previous = settings
     var choice = LaunchChoice.normal
-    if arguments.contains("--settings") || (arguments.isEmpty && NSEvent.modifierFlags.contains(.option)) {
+    var resetWorkspace = false
+    let firstIntelLaunch = !LoaderSettings.supportsHostIsolation && !fm.fileExists(atPath: canonical(previous.dataDirectory).appendingPathComponent("settings.json").path)
+    if arguments.contains("--settings") || (arguments.isEmpty && (firstIntelLaunch || NSEvent.modifierFlags.contains(.option))) {
         guard let edited = try settingsDialog(settings) else { return }
-        (settings, choice) = edited
+        (settings, choice, resetWorkspace) = edited
     }
     if let i = arguments.firstIndex(of: "--data-dir"), i + 1 < arguments.count {
         settings.dataDirectory = canonical(arguments[i + 1]).path
@@ -575,6 +630,12 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
             return
         }
     }
+    if settings.isolateHostData && !LoaderSettings.supportsHostIsolation {
+        throw LoaderError(message: "Intel Mac 不支持隔离宿主数据。请按住 Option 打开设置，确认使用原版数据后再启动。")
+    }
+    if resetWorkspace && canonical(settings.dataDirectory).path != canonical(previous.dataDirectory).path {
+        throw LoaderError(message: "请先选定数据目录，再在该目录中切回主工作区。")
+    }
     try saveSettings(settings, previous: previous)
     settings = try currentSettings() // Existing destinations keep their own settings unless explicitly overridden.
     let selected = settings
@@ -582,10 +643,27 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if settings != selected { try saveSettings(settings, previous: selected) }
     if arguments.contains("--configure-only") { print(settings.dataDirectory); return }
     let root = canonical(settings.dataDirectory)
-    let nativeData = settings.isolateHostData ? try prepareHostData(root) : nil
+    if settings.isolateHostData && !LoaderSettings.supportsHostIsolation { throw LoaderError(message: "所选配置要求隔离宿主数据，Intel Mac 无法使用。") }
+    if resetWorkspace {
+        let preferences = root.appendingPathComponent("preferences")
+        try checkedPrivateDirectory(preferences, create: false)
+        let file = preferences.appendingPathComponent("host-profile.json")
+        let data = try JSONSerialization.data(withJSONObject: ["schema": 1, "id": "main"])
+        try data.write(to: file, options: .atomic)
+    }
+    let profile = try hostProfile(root)
+    guard profile == "main" || settings.isolateHostData else { throw LoaderError(message: "独立工作区需要启用宿主数据隔离。") }
+    let nativeData = settings.isolateHostData ? try prepareHostData(root, profile: profile) : nil
     if let nativeData = nativeData { try installLuaResources(root, assets: assetDirectory(), hostData: nativeData) }
-    let receipt = try prepareRuntime(settings)
+    let receipt = try prepareRuntime(settings, profile: profile)
     if arguments.contains("--prepare-only") { print(receipt.appDirectory); return }
+    let targetRuntime = canonical(receipt.appDirectory)
+    let runtimeDirectory = root.appendingPathComponent("runtimes")
+    if NSWorkspace.shared.runningApplications.contains(where: { app in
+        guard !app.isTerminated, let url = app.bundleURL else { return false }
+        let running = canonical(url.path)
+        return child(running, of: runtimeDirectory) && running != targetRuntime
+    }) { throw LoaderError(message: "另一工作区的宿主正在运行，请先正常退出后重试。") }
     if nativeData == nil { try installLuaResources(root, assets: assetDirectory()) }
     for name in ["logs", "plugins", "plugins/network-probe", "plugins/network-probe/data"] { try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
     if interactiveLaunch {

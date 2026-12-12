@@ -9,6 +9,8 @@
 #include <limits.h>
 #include <unistd.h>
 #include <string.h>
+#include <sys/stat.h>
+static BOOL privateEntry(NSString *path,BOOL directory){struct stat st;return lstat(path.fileSystemRepresentation,&st)==0&&st.st_uid==getuid()&&!(st.st_mode&0022)&&(directory?S_ISDIR(st.st_mode):(S_ISREG(st.st_mode)&&st.st_nlink==1));}
 static NSString *mappedHome;
 static char *productDirectory;
 static intptr_t hostSlide;
@@ -44,7 +46,16 @@ int loader_host_data_install_from_environment(void){
         NSString *canonicalRoot=rawRoot.stringByStandardizingPath.stringByResolvingSymlinksInPath,*canonicalHome=rawHome.stringByStandardizingPath.stringByResolvingSymlinksInPath;
         id bound=NSBundle.mainBundle.infoDictionary[@"OpenSV2LoaderDataDirectory"];
         if(bound && (![bound isEqual:canonicalRoot] || ![NSBundle.mainBundle.infoDictionary[@"OpenSV2HostDataNamespace"] isEqual:@YES]))return -1;
-        if(![canonicalHome isEqual:[canonicalRoot stringByAppendingPathComponent:@"host-home"]])return -1;
+        id selection=NSBundle.mainBundle.infoDictionary[@"OpenSV2HostProfile"];
+        NSString *expectedHome=[canonicalRoot stringByAppendingPathComponent:@"host-home"];
+        if(selection){
+            if(!bound||![selection isKindOfClass:NSString.class])return -1;
+            NSUUID *uuid=[[NSUUID alloc] initWithUUIDString:selection];if(!uuid||![uuid.UUIDString isEqual:selection])return -1;
+            NSString *profiles=[canonicalRoot stringByAppendingPathComponent:@"host-profiles"],*workspace=[profiles stringByAppendingPathComponent:selection];
+            expectedHome=[workspace stringByAppendingPathComponent:@"host-home"];
+            if(!privateEntry(profiles,YES)||!privateEntry(workspace,YES)||!privateEntry(expectedHome,YES)||!privateEntry([expectedHome stringByAppendingPathComponent:@".loader-host-data.json"],NO))return -1;
+        }
+        if((selection&&(![rawRoot isEqual:canonicalRoot]||![rawHome isEqual:canonicalHome]))||![canonicalHome isEqual:expectedHome])return -1;
         BOOL directory=NO;if(![NSFileManager.defaultManager fileExistsAtPath:canonicalHome isDirectory:&directory] || !directory)return -1;
         NSData *data=[NSData dataWithContentsOfFile:[canonicalHome stringByAppendingPathComponent:@".loader-host-data.json"]];id marker=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         if(![marker isKindOfClass:NSDictionary.class] || ![marker[@"kind"] isEqual:@"OpenSV2.host-data.v1"] || ![marker[@"schema"] isKindOfClass:NSNumber.class] || [marker[@"schema"] integerValue]!=1)return -1;

@@ -8,6 +8,10 @@ Hold Option when opening the Loader. Click **单次登录…** and confirm **开
 
 Use **结束单次登录并恢复原版** in that menu or quit the selected SV2 and approve the switch back to the original app. Use **恢复原版…** if you force-quit the Loader. Normal launches leave the default app unchanged.
 
+## macOS workspaces
+
+Plugins can select a separate workspace in an isolated Apple Silicon profile. Quit SV2 and reopen the Loader to switch. Each new workspace starts with empty host data. Hold Option and select **回到主工作区** to return without deleting other workspaces. Intel Macs use the original host data.
+
 ## Plugin controls
 
 Use **上移** and **下移** in Extend to reorder the plugin list and sidebar buttons. Each profile remembers its order. On Intel Macs, use the **Extend** menu to install, reorder and configure plugins. Plugins can also show the shared host, local HTTP and external HTTP controls.

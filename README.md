@@ -21,6 +21,10 @@ macOS 双击后没有出现 SV2 窗口时，可以在终端直接启动，查看
 
 Loader 提供内置脚本接口。自 0.13.2 起，可以通过同一菜单分别安装 `Extend-Lua-*.sve` 和 `Extend-JS-*.sve`。重启后打开 **Lua Extend** 或 **JS Extend** 面板即可查看当前使用的来源和版本。已有脚本和权限设置继续有效。macOS 的 JS 原生接口需要 Apple Silicon。[插件管理说明](docs/PLUGIN-MANAGER.md)
 
+### macOS 工作区
+
+Apple Silicon 的隔离配置可以由插件选择独立工作区。新工作区使用空白宿主数据，需要在官方窗口登录。切换时请保存工程、正常退出当前 SV2，再从 Extend Loader 打开。按住 Option 打开设置，可选“回到主工作区”，已有工作区会保留。Intel Mac 使用原版宿主数据。
+
 ### macOS 单次登录
 
 如果网页提示登录成功，原来的 SV2 窗口仍在等待，请按住 Option 打开 Extend Loader。点“单次登录…”，核对配置后点“开始单次登录”。若 macOS 询问是否允许临时切换，请确认。等菜单栏显示“SV 登录”后，从这个窗口重新发起官方登录。

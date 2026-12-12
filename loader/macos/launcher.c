@@ -6,6 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+static int valid_profile(const char *id){
+    if(strlen(id)!=36)return 0;
+    for(int i=0;i<36;i++)if(i==8||i==13||i==18||i==23){if(id[i]!='-')return 0;}else if(!((id[i]>='0'&&id[i]<='9')||(id[i]>='A'&&id[i]<='F')))return 0;
+    return 1;
+}
 int main(int argc,char **argv) {
     (void)argc;
     char raw[PATH_MAX],path[PATH_MAX],host[PATH_MAX],loader[PATH_MAX],plugin[PATH_MAX],mcp[PATH_MAX];
@@ -30,7 +35,11 @@ int main(int argc,char **argv) {
         }
         CFTypeRef mode=CFBundleGetValueForInfoDictionaryKey(bundle,CFSTR("OpenSV2HostDataNamespace"));
         if(mode && CFGetTypeID(mode)==CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)mode)) {
-            char home[PATH_MAX];if(snprintf(home,sizeof(home),"%s/host-home",root)>=(int)sizeof(home))return 78;
+            char home[PATH_MAX],profile[37];CFTypeRef selection=CFBundleGetValueForInfoDictionaryKey(bundle,CFSTR("OpenSV2HostProfile"));
+            if(selection){
+                if(CFGetTypeID(selection)!=CFStringGetTypeID()||!CFStringGetCString((CFStringRef)selection,profile,sizeof(profile),kCFStringEncodingUTF8)||!valid_profile(profile))return 78;
+                if(snprintf(home,sizeof(home),"%s/host-profiles/%s/host-home",root,profile)>=(int)sizeof(home))return 78;
+            }else if(snprintf(home,sizeof(home),"%s/host-home",root)>=(int)sizeof(home))return 78;
             if(setenv("OPEN_SV2_HOST_DATA_HOME",home,1)!=0 || setenv("OPEN_SV2_ISOLATE_HOST_DATA","1",1)!=0)return 70;
         } else {unsetenv("OPEN_SV2_HOST_DATA_HOME");unsetenv("OPEN_SV2_ISOLATE_HOST_DATA");}
     }
