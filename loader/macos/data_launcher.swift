@@ -12,13 +12,6 @@ struct LoaderSettings: Codable, Equatable {
     var scriptHTTPOnline: Bool?
     var hostDataNamespace: Bool?
     var isolateHostData: Bool { hostDataNamespace ?? false }
-    static var supportsHostIsolation: Bool {
-        #if arch(arm64)
-        return true
-        #else
-        return false
-        #endif
-    }
     var allowScriptHTTPLocal: Bool { scriptHTTPLocal ?? true }
     var allowScriptHTTPOnline: Bool { scriptHTTPOnline ?? true }
 }
@@ -65,7 +58,7 @@ func currentSettings() throws -> LoaderSettings {
     let selected = defaults.string(forKey: "loaderDataDirectory") ?? alongsideData.path
     let path = canonical(selected).appendingPathComponent("settings.json")
     if fm.fileExists(atPath: path.path) { return try JSONDecoder().decode(LoaderSettings.self, from: Data(contentsOf: path)) }
-    return LoaderSettings(sourceApplication: "/Applications/Synthesizer V Studio 2 Pro.app", dataMode: canonical(selected) == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: selected, hostDataNamespace: LoaderSettings.supportsHostIsolation)
+    return LoaderSettings(sourceApplication: "/Applications/Synthesizer V Studio 2 Pro.app", dataMode: canonical(selected) == canonical(alongsideData.path) ? "alongside-original-data" : "independent", dataDirectory: selected, hostDataNamespace: true)
 }
 func validate(_ settings: LoaderSettings) throws {
     guard ["alongside-original-data", "independent"].contains(settings.dataMode) else { throw LoaderError(message: "Unknown data directory mode.") }
@@ -562,11 +555,6 @@ enum LaunchChoice {
     let directory = NSTextField(string: previous.dataDirectory); directory.frame.size.width = 620; stack.addArrangedSubview(directory)
     let isolation = NSButton(checkboxWithTitle: "隔离宿主应用数据（保留原版数据）", target: nil, action: nil)
     isolation.state = previous.isolateHostData ? .on : .off
-    if !LoaderSettings.supportsHostIsolation {
-        isolation.title = "Intel Mac 使用原版宿主数据，无法创建独立工作区"
-        isolation.state = .off
-        isolation.isEnabled = false
-    }
     stack.addArrangedSubview(isolation)
     let reset = NSButton(checkboxWithTitle: "回到主工作区（保留独立工作区的数据）", target: nil, action: nil)
     let hasSelection = (try? hostProfile(canonical(previous.dataDirectory))) != "main"
@@ -605,8 +593,7 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     var settings = try currentSettings(); let previous = settings
     var choice = LaunchChoice.normal
     var resetWorkspace = false
-    let firstIntelLaunch = !LoaderSettings.supportsHostIsolation && !fm.fileExists(atPath: canonical(previous.dataDirectory).appendingPathComponent("settings.json").path)
-    if arguments.contains("--settings") || (arguments.isEmpty && (firstIntelLaunch || NSEvent.modifierFlags.contains(.option))) {
+    if arguments.contains("--settings") || (arguments.isEmpty && NSEvent.modifierFlags.contains(.option)) {
         guard let edited = try settingsDialog(settings) else { return }
         (settings, choice, resetWorkspace) = edited
     }
@@ -630,9 +617,6 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
             return
         }
     }
-    if settings.isolateHostData && !LoaderSettings.supportsHostIsolation {
-        throw LoaderError(message: "Intel Mac 不支持隔离宿主数据。请按住 Option 打开设置，确认使用原版数据后再启动。")
-    }
     if resetWorkspace && canonical(settings.dataDirectory).path != canonical(previous.dataDirectory).path {
         throw LoaderError(message: "请先选定数据目录，再在该目录中切回主工作区。")
     }
@@ -643,7 +627,6 @@ func applyRuntimeOptions(_ settings: inout LoaderSettings) throws {
     if settings != selected { try saveSettings(settings, previous: selected) }
     if arguments.contains("--configure-only") { print(settings.dataDirectory); return }
     let root = canonical(settings.dataDirectory)
-    if settings.isolateHostData && !LoaderSettings.supportsHostIsolation { throw LoaderError(message: "所选配置要求隔离宿主数据，Intel Mac 无法使用。") }
     if resetWorkspace {
         let preferences = root.appendingPathComponent("preferences")
         try checkedPrivateDirectory(preferences, create: false)
