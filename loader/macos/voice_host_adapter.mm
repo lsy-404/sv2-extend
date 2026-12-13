@@ -14,7 +14,34 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <stdint.h>
 #include <string.h>
+// Static anchors into the synthv-studio-original image, per slice. Intel values
+// are from static analysis of the x86_64 slice (no Rosetta runtime on the dev box).
 #if defined(__arm64__)
+static const uint8_t voiceUuid[16]={0xac,0xfe,0xfc,0x17,0x25,0xc2,0x34,0xd5,0xb2,0x8a,0xe8,0xbf,0x6f,0xfb,0x32,0xb4};
+#define kVoiceCastStub 0x10119772cULL
+#define kVoiceCastFrom1 0x1015529d0ULL
+#define kVoiceCastTo1 0x10156bda8ULL
+#define kVoiceCastFrom2 0x1015867e0ULL
+#define kVoiceCastTo2 0x1015a1df0ULL
+#define kVoiceNested 0x100c5ff00ULL
+#define kVoiceSlot 0x10159bb58ULL
+#define kVoiceGetter 0x100ca7754ULL
+#define kVoiceCheck1 {0x100ca7754ULL,5884,"0ad7c7f2696c862fc2722a947fcd9910ffef8052dbbb3c89909763a0d466dc36"}
+#define kVoiceCheck2 {0x100c5ff00ULL,632,"be907822bf7579e3779427ff4265c30c7bc31a5d4e5c155e92bcd7e429fde297"}
+#elif defined(__x86_64__)
+static const uint8_t voiceUuid[16]={0x1d,0x57,0xff,0xd5,0x4e,0xfc,0x35,0x8b,0x98,0x39,0x1e,0xdf,0x46,0xd6,0x3d,0x99};
+#define kVoiceCastStub 0x1012474ccULL
+#define kVoiceCastFrom1 0x1015de8a8ULL
+#define kVoiceCastTo1 0x1015f7dd8ULL
+#define kVoiceCastFrom2 0x101612890ULL
+#define kVoiceCastTo2 0x10162de58ULL
+#define kVoiceNested 0x100ccfa60ULL
+#define kVoiceSlot 0x101623820ULL
+#define kVoiceGetter 0x100ce3870ULL
+#define kVoiceCheck1 {0x100ce3870ULL,4681,"dca5a57ff6f6b547daab1953f259cbe934076fe172b4045478962dde9be7c6a5"}
+#define kVoiceCheck2 {0x100ccfa60ULL,443,"8748af119e2cad676b802c43ed49afefa2cacd600d119cda391cf3333a74a298"}
+#endif
+#if defined(__arm64__) || defined(__x86_64__)
 struct NativeArguments {void *thisValue;const void *arguments;int32_t count;};
 using VoiceFunction=void(*)(); // Opaque native entry; calls occur only in assembly.
 extern "C" void loader_voice_return_trampoline(void);
@@ -44,7 +71,7 @@ static bool readMemory(uintptr_t address,void *bytes,size_t length) {
 }
 static void *cast(void *value,uintptr_t source,uintptr_t target) {
     if(!value)return nullptr;
-    return ((void*(*)(const void*,const void*,const void*,ptrdiff_t))(slide+0x10119772cULL))(value,(const void*)(slide+source),(const void*)(slide+target),0);
+    return ((void*(*)(const void*,const void*,const void*,ptrdiff_t))(slide+kVoiceCastStub))(value,(const void*)(slide+source),(const void*)(slide+target),0);
 }
 static NSString *hashObject(id value) {
     NSData *encoded=[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:NULL];unsigned char digest[32];CC_SHA256(encoded.bytes,(CC_LONG)encoded.length,digest);char key[65];for(unsigned i=0;i<32;i++)snprintf(key+2*i,3,"%02x",digest[i]);return [NSString stringWithUTF8String:key];
@@ -71,10 +98,10 @@ static void observeAfter(void *closure,const NativeArguments *arguments) {
     uintptr_t type=0,getObject=0;
     if(!readMemory((uintptr_t)arguments->thisValue,&type,8) || !readMemory(type+0x38,&getObject,8))return;
     void *object=((void*(*)(void*))getObject)((char*)arguments->thisValue+8);
-    object=cast(object,0x1015529d0ULL,0x10156bda8ULL);
+    object=cast(object,kVoiceCastFrom1,kVoiceCastTo1);
     if(!object)return;
-    void *nested=((void*(*)(void*))(slide+0x100c5ff00ULL))(object);
-    void *reference=cast(nested,0x1015867e0ULL,0x1015a1df0ULL);
+    void *nested=((void*(*)(void*))(slide+kVoiceNested))(object);
+    void *reference=cast(nested,kVoiceCastFrom2,kVoiceCastTo2);
     if(!reference)return;
     captureCount++;
     NSDictionary *identity=loader_voice_reference_identity(reference);
@@ -100,13 +127,13 @@ extern "C" int loader_voice_host_install(void) {
         const struct mach_header_64 *header=nullptr;uint32_t image=0;
         for(uint32_t i=0;i<_dyld_image_count();i++){const struct mach_header *h=_dyld_get_image_header(i);if(h && h->filetype==MH_EXECUTE){header=(const struct mach_header_64*)h;image=i;break;}}
         if(!header)break;
-        const uint8_t uuid[16]={0xac,0xfe,0xfc,0x17,0x25,0xc2,0x34,0xd5,0xb2,0x8a,0xe8,0xbf,0x6f,0xfb,0x32,0xb4};bool matched=false;
+        const uint8_t *uuid=voiceUuid;bool matched=false;
         const struct load_command *command=(const struct load_command*)(header+1);
         for(uint32_t i=0;i<header->ncmds;i++){if(command->cmd==LC_UUID && command->cmdsize==sizeof(struct uuid_command))matched=!memcmp(((const struct uuid_command*)command)->uuid,uuid,16);command=(const struct load_command*)((const char*)command+command->cmdsize);}
         if(!matched)break;slide=_dyld_get_image_vmaddr_slide(image);
-        VoiceFunction *slot=(VoiceFunction*)(slide+0x10159bb58ULL);VoiceFunction expected=(VoiceFunction)(slide+0x100ca7754ULL);
+        VoiceFunction *slot=(VoiceFunction*)(slide+kVoiceSlot);VoiceFunction expected=(VoiceFunction)(slide+kVoiceGetter);
         struct Check {uintptr_t address;size_t length;const char *hash;};
-        Check checks[]={{0x100ca7754ULL,5884,"0ad7c7f2696c862fc2722a947fcd9910ffef8052dbbb3c89909763a0d466dc36"},{0x100c5ff00ULL,632,"be907822bf7579e3779427ff4265c30c7bc31a5d4e5c155e92bcd7e429fde297"}};
+        Check checks[]={kVoiceCheck1,kVoiceCheck2};
         bool valid=*slot==expected;
         for(const Check &check:checks){unsigned char digest[32];CC_SHA256((const void*)(slide+check.address),(CC_LONG)check.length,digest);char text[65];for(unsigned i=0;i<32;i++)snprintf(text+2*i,3,"%02x",digest[i]);if(strcmp(text,check.hash))valid=false;}
         if(!valid)break;
