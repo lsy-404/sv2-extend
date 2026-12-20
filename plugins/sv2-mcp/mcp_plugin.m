@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Apache-2.0-NC
 #import <Foundation/Foundation.h>
 #include "../../loader/macos/loader_api.h"
 #include "../../loader/packages/builtin_icons.h"

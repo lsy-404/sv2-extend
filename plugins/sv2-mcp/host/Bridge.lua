@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: LicenseRef-Apache-2.0-NC
 -- Runs only in SV2's official Lua VM. Both pipe endpoints belong to the same host PID.
 local root = assert(os.getenv('OPEN_SV2_LOADER_DATA_DIR'), 'Loader data directory unavailable')
 local json = dofile(root .. '/plugins/sv2-mcp/host/json.lua')
