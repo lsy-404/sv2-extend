@@ -39,4 +39,4 @@ Each module uses the existing panel and keeps its permission settings. The panel
 
 The universal macOS application uses an ad-hoc signature and has not been notarized. For host compatibility and launch details, see the [installation guide](https://github.com/lsy-404/sv2-extend#下载与启动).
 
-GPL-3.0 NC. See the included third-party notices for component licenses.
+GPL-3.0 under Responsible Source. See the included third-party notices for component licenses.
